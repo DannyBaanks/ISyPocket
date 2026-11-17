@@ -54,25 +54,59 @@ Arreglar B1–B10. Cada uno con una prueba (XCTest o prueba de la vista) y verif
 - B5/B9: etiqueta y símbolo propios para `iphone_*` ("Tocó…", "Leyó la pantalla…"); aviso de salida recortada con el tamaño.
 - B7/B8/B10: una pasada de textos y accesibilidad: todo en español, etiquetas reales, tiempos relativos localizados.
 
-### Fase 1 — Modo simple (3–5 días)
-- **Inicio con una sola acción principal:** el campo de texto y "Nueva conversación". Una línea de estado
-  ("Todo listo" o el único problema, con un botón que lo arregla). El motor y los ids pasan a un detalle.
-- **Vocabulario:** glosario único: "sandbox" → "Espacio de trabajo", "Motor de IA" → "Asistente", "API key" → "Clave",
-  "GUS" → "Modelo en este iPhone". Los ids técnicos solo en Modo desarrollador.
-- **Ajustes en cinco grupos:** Cuenta · Asistente · Conexiones (Google, computadora, iPhone) · Privacidad y permisos ·
-  Apariencia. "Avanzado" queda tras el interruptor de Modo desarrollador, que ya existe.
-- Decisión de diseño pendiente de Danny: ¿se conserva visible el concepto de "espacio de trabajo" para usuarios normales?
+### Fase 1 — Pantalla principal tipo chat, con barra lateral (4–6 días)
+Decisión de Danny: la acción principal de Inicio es **una pantalla de chat como la de ChatGPT o Claude**.
+- **Barra lateral (cajón)** que se abre con un botón y con el gesto desde el borde: las conversaciones una por una
+  (con título automático y fecha), "Nueva conversación" arriba, y debajo las opciones que llevan a otras pantallas:
+  Google (Gmail, Calendar, Tareas, Drive…), Proyectos, Conexiones (computadora e iPhone), Ajustes.
+- Sustituye a la barra de pestañas actual y a la pantalla de Inicio con mosaicos: desaparecen las repeticiones (C2),
+  el título doble y el doble "Nueva conversación".
+- El campo de texto es el centro de la pantalla; el modelo y el modo viven en un selector discreto, no en la cabecera.
+- **Vocabulario llano**, con ayuda al tocar: "Asistente" por motor de IA, "Clave" por API key, "Modelo en este iPhone" por
+  GUS. Los ids técnicos solo en Modo desarrollador.
+- **"Sandbox" se explica, no se esconde** (decisión de Danny): una tarjeta ilustrada de una pantalla ("Un espacio aparte
+  en tu computadora donde el asistente puede probar cosas sin tocar tus archivos") enlazada desde donde aparece la palabra.
 
-### Fase 2 — Control del iPhone con interfaz (2–3 días)
-- Un selector claro **Computadora / Este iPhone** con su estado en lenguaje llano.
-- Una pantalla "Permisos del asistente": qué puede hacer sin preguntar, con botón para revocar cada "Aprobar siempre".
-- Textos de las notificaciones de aprobación revisados con alguien que no sea técnico.
-- Depende de que lleguen el cliente y el controlador locales (en curso).
+### Fase 2 — Guías y primera vez (3–4 días)
+Decisión de Danny: usuario normal con conocimientos básicos de IA; la app debe llevarlo de la mano.
+- **Botones guía** con el patrón que ya existe en la clave de NVIDIA ("Obtener clave de NVIDIA", que abre la página
+  donde se saca), ampliado con **pasos ilustrados**: cada conexión (clave del asistente, Google, computadora, control del
+  iPhone) tiene su "Guía paso a paso".
+- **Pantallas ilustrativas con desplazamiento lateral** (carrusel), con capturas reales y **marcas que señalan dónde
+  tocar** ("toca aquí", flecha, círculo sobre el botón). Se usan en la primera vez y se pueden reabrir desde la ayuda.
+- Cada pantalla de conexión muestra su estado en lenguaje llano: qué falta, qué sigue y un botón que lo resuelve.
+- El recorrido de primera vez es parte del guion de verificación de la Fase 4.
 
 ### Fase 3 — Sistema de diseño (3–4 días)
 - Tokens de color con significado: primario, navegación, **destructivo** (distinto), éxito, aviso.
 - Un solo tipo de fila para navegación y otro para acción; estados vacíos con texto útil; tipografía dinámica.
 - Revisión de contraste del rojo sobre fondo oscuro y de los objetivos táctiles.
+
+### Fase T — Herramientas del agente (empieza ya: es pequeño y de alto valor)
+Decisión de Danny: que el agente del sandbox pueda, junto con WDA nativo, leer el correo y todo lo que Google permita sin
+salir de la app, y usar lo que acepten WDA y los Atajos.
+
+**Lo que ya existe (verificado en el código):** `gmail.read.inbox`, `gmail.write.send` (con aprobación), Calendar, Tasks,
+Drive, Docs, Contactos, Sheets y Classroom, todo por la API de Google con la cuenta ya conectada
+(`AssistantToolExecutor.swift`). Funcionan en segundo plano y no sacan al usuario de iSyCode.
+
+**Por qué el agente del sandbox no puede usarlas:** `NativeSwiftBackend.swift:324` elige
+`sandboxExecutor ?? exec`: cuando hay un sandbox enlazado, el agente usa SOLO las herramientas del sandbox y pierde las
+nativas (Gmail, Calendar, Atajos, notificaciones). Por eso en el chat solo tiene herramientas del sandbox y del iPhone.
+
+**Arreglo:** un ejecutor compuesto (`CompositeToolExecutor`) que une el del sandbox, el nativo y el control del iPhone; los
+nombres no se repiten, cada llamada se enruta a quien la ofrece y las aprobaciones se conservan (leer no pregunta; enviar,
+sí). El prompt del agente le indica la capa preferida.
+
+**Cuatro capas, de la menos a la más intrusiva (el agente prefiere la primera que sirva):**
+1. **APIs (Google y nativas):** invisibles, en segundo plano, sin salir de la app. Leer correo, agenda, tareas, Drive.
+2. **Capacidades nativas del iPhone** (notificaciones, calendario local, etc.), también invisibles.
+3. **Atajos:** el sistema abre brevemente la app Atajos y devuelve el control.
+4. **WDA:** puede manejar CUALQUIER app, pero esa app tiene que estar en primer plano: iSyCode pasa a segundo plano
+   mientras actúa y se vuelve a abrir al terminar. No existe forma de que WDA lea la pantalla de Gmail "por detrás".
+
+**Importante, límite real de iOS:** leer el correo "sin salir de la app" se logra con la API de Gmail (capa 1), no con WDA.
+WDA se reserva para apps que no tienen API.
 
 ### Fase 4 — Verificación automática (en paralelo desde la Fase 0)
 Lo que hice a mano hoy se vuelve un recorrido repetible: un guion que abre cada pantalla por WDA, captura y
@@ -85,8 +119,17 @@ símbolo o una pantalla vacía. Se corre antes de cada IPA.
 - Orden recomendado: Fase 0 → Fase 1 → Fase 2 en cuanto haya modo local → Fase 3. La Fase 4 empieza con la 0.
 - Criterio de "terminado" por fase: capturas antes/después en el teléfono real y el guion de la Fase 4 en verde.
 
-## 5. Preguntas para Danny
-1. ¿Quién es el usuario objetivo, y en qué idioma? (Se asume hispanohablante no técnico.)
-2. ¿Se oculta "espacio de trabajo/sandbox" en el modo simple, o se explica?
-3. ¿Cuál es la acción principal de Inicio: "hablar con el asistente" o "retomar lo último"?
-4. ¿Se acepta que el Modo desarrollador concentre toda la jerga?
+## 5. Decisiones de Danny (2026-11-17)
+1. **Usuario objetivo:** una persona normal con conocimientos básicos de IA. La app lo guía con botones y guías ilustradas.
+2. **Sandbox:** se explica (tarjeta ilustrada), no se oculta.
+3. **Acción principal de Inicio:** una pantalla de chat tipo ChatGPT/Claude con barra lateral; las conversaciones en la
+   barra, una por una, y opciones que llevan a otras pantallas (Google y demás).
+4. **Herramientas:** el agente del sandbox, con WDA nativo, ejecuta herramientas en segundo plano (leer correo y lo que acepte
+   Google) y usa lo que aceptan WDA y los Atajos.
+
+## 6. Orden de trabajo propuesto
+1. **Fase T** (0,5–1 día): ejecutor compuesto. Es lo que desbloquea "léeme el correo" desde el chat del sandbox.
+2. **Fase 0** (1–2 días): errores B1–B10.
+3. **Fase 1** (4–6 días): chat con barra lateral.
+4. **Fase 2** (3–4 días): guías y primera vez.
+5. **Fase 3** y **Fase 4** en paralelo, la 4 desde la Fase 0.
