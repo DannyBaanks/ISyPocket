@@ -71,3 +71,4 @@ test-output-clean.log
 # Python
 __pycache__/
 *.pyc
+/.isymcp-duet
