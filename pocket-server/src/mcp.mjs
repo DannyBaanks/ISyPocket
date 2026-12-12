@@ -113,9 +113,16 @@ export function formatRecallSummary(parsed, rawText, query) {
   if (parsed && typeof parsed === "object") {
     const hits = [];
     for (const space of Object.values(parsed.spaces ?? {})) {
-      for (const item of space?.hits ?? space?.results ?? []) {
+      const list = Array.isArray(space?.items)
+        ? space.items
+        : Array.isArray(space?.hits)
+          ? space.hits
+          : Array.isArray(space?.results)
+            ? space.results
+            : [];
+      for (const item of list) {
         const label = item.slug || item.name || item.title || item.id;
-        const desc = item.desc || item.description || item.snippet || item.text || "";
+        const desc = item.summary || item.desc || item.description || item.snippet || item.text || "";
         if (label) hits.push(desc ? `${label} (${clip(desc, 70)})` : label);
       }
     }
@@ -151,11 +158,14 @@ export function formatProjectsSummary(parsed, rawText) {
 export function formatDiskSummary(parsed, rawText) {
   if (parsed && typeof parsed === "object") {
     const fs = parsed.filesystem ?? parsed.fs ?? parsed.volume ?? parsed.summary ?? {};
-    const free = fs.free_human ?? fs.available_human ?? (typeof fs.free_gb === "number" ? `${fs.free_gb.toFixed(1)} GB libres` : null);
+    const free = fs.free_human
+      ?? fs.available_human
+      ?? (typeof fs.free_bytes === "number" ? `${(fs.free_bytes / (1024 ** 3)).toFixed(1)} GiB` : null)
+      ?? (typeof fs.free_gb === "number" ? `${fs.free_gb.toFixed(1)} GB` : null);
     const usedPct = fs.used_percent ?? fs.percent_used;
     const entries = parsed.entries ?? parsed.top ?? parsed.directories ?? [];
     const topDirs = Array.isArray(entries)
-      ? entries.slice(0, 3).map((e) => `${path.basename(e.path ?? e.name ?? "?")} (${e.size_human ?? (typeof e.size_gb === "number" ? `${e.size_gb.toFixed(1)} GB` : "?")})`)
+      ? entries.slice(0, 3).map((e) => `${path.basename(e.path ?? e.name ?? "?")} (${e.human ?? e.size_human ?? (typeof e.bytes === "number" ? `${(e.bytes / (1024 ** 3)).toFixed(1)} GiB` : "?")})`)
       : [];
     const parts = [];
     if (free) parts.push(`Libre: ${free}`);
@@ -195,7 +205,7 @@ export class McpDevice {
     } else if (kind === "list_projects") {
       args = { space: "shared" };
     } else if (kind === "check_disk") {
-      args = { depth: 1, top: 4, largest_files: 0, timeout_ms: 10_000 };
+      args = { path: "~/Development/ISyCo Git", depth: 1, top: 4, min_size_mb: 50, largest_files: 0, timeout_ms: 10_000 };
     } else if (kind === "create_note") {
       args = {
         space: "agent",

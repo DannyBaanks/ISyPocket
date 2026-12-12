@@ -296,7 +296,7 @@ test("McpDevice runs allowlisted tools with non-simulated receipts and delegates
     async callTool(req) {
       calls.push(req);
       if (req.tool === "memory_recall") {
-        const parsed = { ok: true, spaces: { shared: { hits: [{ slug: "isypocket-plan", desc: "Agente iMessage + ISyMCP" }] } } };
+        const parsed = { ok: true, total_hits: 1, spaces: { shared: { hits: 1, items: [{ slug: "isypocket-plan", summary: "Agente iMessage + ISyMCP" }] } } };
         return { isError: false, text: JSON.stringify(parsed), parsed };
       }
       if (req.tool === "memory_add") {

@@ -37,7 +37,9 @@ export class MockPlanner {
     }
     if (/(memoria|recuerda|recuerdo|busca en|qu[eé] sabes|memory|recall)/.test(t)) {
       const quoted = text.match(/["“](.+?)["”]/)?.[1];
-      const cleaned = (quoted ?? text.replace(/.*?(memoria|recuerda|recuerdo|busca en|qu[eé] sabes|memory|recall)\s*(de|sobre|acerca de)?\s*/i, "").replace(/[?¿!.]+$/g, "")).trim() || "isypocket";
+      const cleaned = (quoted ?? text
+        .replace(/.*?(?:en\s+mi\s+memoria|memoria|recuerda|recuerdo|busca\s+en|qu[eé]\s+sabes|memory|recall)\s*(?:de|sobre|acerca\s+de)?\s*/i, "")
+        .replace(/[?¿!.]+$/g, "")).trim() || "isypocket";
       return validatePlan({ kind: "recall_memory", detail: cleaned.slice(0, 75) });
     }
     if (/(proyectos?|projects|pendientes de|qu[eé] pendientes)/.test(t)) {
