@@ -86,6 +86,19 @@ test("Nebius planner validates model output (fake fetch, no network)", async () 
   assert.equal(await bad.plan("paga"), null);
   const down = new NebiusPlanner({ apiKey: "k", model: "m", allowSpend: true, fetchImpl: async () => ({ ok: false, status: 503 }) });
   await assert.rejects(down.plan("x"), PlannerError);
+  let captured;
+  const fixture = new NebiusPlanner({
+    apiKey: "k",
+    model: "nim-m",
+    allowSpend: true,
+    baseUrl: "https://integrate.api.nvidia.com/v1",
+    extraBody: { chat_template_kwargs: { enable_thinking: false } },
+    providerName: "nvidia-nim-fixture",
+    fetchImpl: async (url, init) => { captured = { url, body: JSON.parse(init.body) }; return { ok: true, json: async () => ({ choices: [{ message: { content: '{"kind":"check_disk","detail":"Disco"}' } }] }) }; },
+  });
+  assert.equal((await fixture.plan("cuánto espacio queda")).kind, "check_disk");
+  assert.equal(captured.url, "https://integrate.api.nvidia.com/v1/chat/completions");
+  assert.deepEqual(captured.body.chat_template_kwargs, { enable_thinking: false });
 });
 
 // --- Task service (G3 cases) ------------------------------------------------

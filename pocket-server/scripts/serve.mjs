@@ -9,6 +9,10 @@
 //   NEBIUS_API_KEY        your Nebius Token Factory key (never printed)
 //   NEBIUS_MODEL          model id (e.g. meta-llama/Meta-Llama-3.1-8B-Instruct)
 //   NEBIUS_ALLOW_SPEND=1  explicit opt-in before any token spend
+// Temporary NVIDIA NIM dev fixture (optional, never labeled as Nebius):
+//   NVIDIA_API_KEY        OpenAI-compatible NIM key from shell or .linq.env (never printed)
+//   POCKET_NVIDIA_FIXTURE=1  explicit opt-in to use NIM while Nebius account is pending
+//   POCKET_NVIDIA_MODEL   default: nvidia/nemotron-3.5-lightning-30b-a3b
 // Real ISyMCP Hub executor (optional; allowlisted tools only, never shell):
 //   POCKET_MCP=1          connect to local isymcp-hub Unix socket
 //   POCKET_MCP_SOCKET     optional socket override (default $XDG_RUNTIME_DIR/isymcp/hub.sock)
@@ -41,9 +45,20 @@ const webhookSecret = env.LINQ_WEBHOOK_SECRET ?? "whsec_" + randomBytes(24).toSt
 const sender = wantsLinq ? new LinqSender({ apiKey: env.LINQ_API_KEY, log: (m) => console.error(m) }) : new RecordingSender();
 
 const wantsNebius = Boolean(env.NEBIUS_API_KEY && env.NEBIUS_MODEL && env.NEBIUS_ALLOW_SPEND === "1");
+const wantsNvidiaFixture = !wantsNebius && Boolean(env.NVIDIA_API_KEY && env.POCKET_NVIDIA_FIXTURE === "1");
+const nvidiaModel = env.POCKET_NVIDIA_MODEL || "nvidia/nemotron-3.5-lightning-30b-a3b";
 const planner = wantsNebius
   ? new NebiusPlanner({ apiKey: env.NEBIUS_API_KEY, model: env.NEBIUS_MODEL, allowSpend: true })
-  : new MockPlanner();
+  : wantsNvidiaFixture
+    ? new NebiusPlanner({
+        apiKey: env.NVIDIA_API_KEY,
+        model: nvidiaModel,
+        allowSpend: true,
+        baseUrl: "https://integrate.api.nvidia.com/v1",
+        extraBody: { chat_template_kwargs: { enable_thinking: false } },
+        providerName: "nvidia-nim-fixture",
+      })
+    : new MockPlanner();
 
 const wantsMcp = env.POCKET_MCP === "1";
 const autoApproveReads = env.POCKET_AUTO_APPROVE_READS === "1";
@@ -71,7 +86,11 @@ const service = new TaskService({
 const server = createPocketServer({ service, webhookSecret, appToken, ownerId: "demo-user", profile: { ownerName: "Daniel" } });
 server.listen(port, host, () => {
   const messagingLabel = wantsLinq ? "Linq (real)" : "mock";
-  const plannerLabel = wantsNebius ? `Nebius (${env.NEBIUS_MODEL})` : "mock";
+  const plannerLabel = wantsNebius
+    ? `Nebius (${env.NEBIUS_MODEL})`
+    : wantsNvidiaFixture
+      ? `NVIDIA NIM fixture (${nvidiaModel})`
+      : "mock";
   const executorLabel = wantsMcp ? `ISyMCP (real${autoApproveReads ? ", reads auto" : ""})` : "iPhone simulated";
   console.log(`ISyPocket server on http://${host}:${port} · messaging: ${messagingLabel} · planner: ${plannerLabel} · executor: ${executorLabel}`);
   if (loaded.length) console.log(`Loaded from .linq.env: ${loaded.join(", ")}`);
