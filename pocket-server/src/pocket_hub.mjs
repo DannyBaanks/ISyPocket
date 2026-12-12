@@ -201,10 +201,229 @@ export class PocketMcpHub {
     this.servers = new Map();
     this.callLog = [];
     this.counter = 8100;
+    this.heartbeat = null;
+    this.subagents = null;
+    this.consoles = null;
     this.#registerBuiltinServers();
     if (loadExternalConfig && configFile && existsSync(configFile)) {
       this.loadExternalConfigFile(configFile);
     }
+  }
+
+  /** Attach runtime orchestrators (Heartbeat, Sub-agents, Consoles) as first-class MCP servers. */
+  attachRuntime({ heartbeat = null, subagents = null, consoles = null } = {}) {
+    if (heartbeat) {
+      this.heartbeat = heartbeat;
+      this.registerServer({
+        name: "pocket-scheduler",
+        title: "Pocket Heartbeat Scheduler",
+        description: "Tareas programadas, recordatorios con timer y chequeos periódicos con aviso proactivo.",
+        tools: [
+          {
+            name: "heartbeat_schedule",
+            description: "Programa un recordatorio único (delaySeconds) o un chequeo periódico readOnly (everySeconds).",
+            readOnly: false,
+            inputSchema: {
+              type: "object",
+              properties: {
+                title: { type: "string" },
+                kind: { type: "string", enum: ["notify", "hub_tool"], default: "notify" },
+                delaySeconds: { type: "number" },
+                everySeconds: { type: "number" },
+                maxRuns: { type: "number" },
+                server: { type: "string" },
+                tool: { type: "string" },
+                args: { type: "object" },
+              },
+              required: ["title"],
+            },
+            handler: async (params) => {
+              const job = this.heartbeat.schedule(params);
+              const cadence = job.everyMs ? `cada ${Math.round(job.everyMs / 1000)}s` : `en ${Math.max(1, Math.round((job.nextRunAt - this.heartbeat.now()) / 1000))}s`;
+              return {
+                summary: `Heartbeat ${job.id} programado (${cadence}): "${job.title}"`,
+                data: job,
+              };
+            },
+          },
+          {
+            name: "heartbeat_list",
+            description: "Lista tareas programadas y estado del Heartbeat.",
+            readOnly: true,
+            inputSchema: { type: "object", properties: { includeCompleted: { type: "boolean", default: false } } },
+            handler: async ({ includeCompleted = false } = {}) => {
+              const jobs = this.heartbeat.list({ includeCompleted });
+              if (!jobs.length) return { summary: "Heartbeat activo sin tareas pendientes.", data: { jobs: [] } };
+              const lines = jobs.slice(0, 4).map((j) => `${j.id} [${j.status}] ${clip(j.title, 45)}`);
+              return { summary: `Heartbeat (${jobs.length}): ${lines.join(" · ")}`, data: { jobs } };
+            },
+          },
+          {
+            name: "heartbeat_cancel",
+            description: "Cancela una tarea programada por ID (ej. HBJ-1).",
+            readOnly: false,
+            inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+            handler: async ({ id }) => {
+              const job = this.heartbeat.cancel(id);
+              return { summary: `Heartbeat ${job.id} cancelado ("${job.title}")`, data: job };
+            },
+          },
+        ],
+      });
+    }
+
+    if (subagents) {
+      this.subagents = subagents;
+      this.registerServer({
+        name: "pocket-agents",
+        title: "Pocket Sub-Agents",
+        description: "Despacho paralelo de sub-agentes autónomos (coder, researcher, reviewer, monitor).",
+        tools: [
+          {
+            name: "subagent_spawn",
+            description: "Lanza un sub-agente autónomo en 2º plano con rol específico y notificación al terminar.",
+            readOnly: false,
+            inputSchema: {
+              type: "object",
+              properties: {
+                role: { type: "string", enum: ["coder", "researcher", "reviewer", "monitor"], default: "coder" },
+                goal: { type: "string" },
+              },
+              required: ["goal"],
+            },
+            handler: async (params) => {
+              const rec = this.subagents.spawn(params);
+              return {
+                summary: `Sub-agente ${rec.id} (${rec.role}) lanzado en 2º plano: "${clip(rec.goal, 90)}" (te aviso al terminar)`,
+                data: rec,
+              };
+            },
+          },
+          {
+            name: "subagent_list",
+            description: "Lista sub-agentes corriendo y resultados recientes.",
+            readOnly: true,
+            inputSchema: { type: "object", properties: { status: { type: "string", default: "all" } } },
+            handler: async ({ status = "all" } = {}) => {
+              const list = this.subagents.list({ status });
+              if (!list.length) return { summary: "No hay sub-agentes registrados todavía.", data: { agents: [] } };
+              const lines = list.slice(0, 4).map((a) => `${a.id}(${a.role}:${a.status})`);
+              return { summary: `Sub-agentes (${list.length}): ${lines.join(", ")}`, data: { agents: list } };
+            },
+          },
+          {
+            name: "subagent_get",
+            description: "Consulta el detalle y resultado de un sub-agente por ID (ej. SUB-1).",
+            readOnly: true,
+            inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+            handler: async ({ id }) => {
+              const rec = this.subagents.get(id);
+              return { summary: `${rec.id} (${rec.role}) [${rec.status}]: ${rec.summary ?? rec.error ?? rec.goal}`, data: rec };
+            },
+          },
+          {
+            name: "subagent_cancel",
+            description: "Cancela un sub-agente en ejecución por ID.",
+            readOnly: false,
+            inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+            handler: async ({ id }) => {
+              const rec = this.subagents.cancel(id);
+              return { summary: `Sub-agente ${rec.id} marcado como ${rec.status}`, data: rec };
+            },
+          },
+        ],
+      });
+    }
+
+    if (consoles) {
+      this.consoles = consoles;
+      this.registerServer({
+        name: "pocket-consoles",
+        title: "Pocket Console Orchestrator",
+        description: "Orquestación segura de consolas CLI locales (agy, claude, codex, opencode) vía tmux o ISyMCP.",
+        tools: [
+          {
+            name: "console_list",
+            description: "Lista CLIs de agentes detectados localmente y consolas gestionadas por ISyPocket.",
+            readOnly: true,
+            inputSchema: { type: "object", properties: {} },
+            handler: async () => {
+              const list = await this.consoles.list();
+              const st = this.consoles.statusSync();
+              const avail = st.availableAgents.length ? st.availableAgents.join(", ") : "ninguno";
+              const active = list.filter((c) => c.status === "running").map((c) => `${c.id}:${c.agent}`).join(", ") || "ninguna";
+              return {
+                summary: `Consolas (${st.backend}) · CLIs disponibles: ${avail} · activas: ${active}`,
+                data: { ...st, consoles: list },
+              };
+            },
+          },
+          {
+            name: "console_spawn",
+            description: "Abre una consola aislada para un CLI permitido (agy, claude, codex, opencode, gemini).",
+            readOnly: false,
+            inputSchema: {
+              type: "object",
+              properties: {
+                agent: { type: "string", enum: ["agy", "claude", "codex", "opencode", "gemini"] },
+                prompt: { type: "string" },
+                cwd: { type: "string" },
+              },
+              required: ["agent"],
+            },
+            handler: async (params) => {
+              const rec = await this.consoles.spawn(params);
+              return {
+                summary: `Consola ${rec.id} (${rec.agent} vía ${rec.backend}, sesión ${rec.session}) abierta con tarea: "${clip(rec.prompt || "interactiva", 90)}"`,
+                data: rec,
+              };
+            },
+          },
+          {
+            name: "console_capture",
+            description: "Captura las últimas líneas de pantalla de una consola gestionada (solo lectura).",
+            readOnly: true,
+            inputSchema: {
+              type: "object",
+              properties: { id: { type: "string" }, lines: { type: "number", default: 40 } },
+              required: ["id"],
+            },
+            handler: async ({ id, lines = 40 }) => {
+              const cap = await this.consoles.capture({ id, lines });
+              return {
+                summary: clip(`Consola ${cap.id} (${cap.agent}, ${cap.alive ? "viva" : "terminada"}): ${cap.output || "(sin salida todavía)"}`, 340),
+                data: cap,
+              };
+            },
+          },
+          {
+            name: "console_send",
+            description: "Envía texto o instrucción a una consola gestionada activa.",
+            readOnly: false,
+            inputSchema: {
+              type: "object",
+              properties: { id: { type: "string" }, text: { type: "string" }, submit: { type: "boolean", default: true } },
+              required: ["id", "text"],
+            },
+            handler: async (params) => {
+              const res = await this.consoles.send(params);
+              return { summary: `Instrucción enviada a consola ${res.id} (${res.agent})`, data: res };
+            },
+          },
+          {
+            name: "console_stop",
+            description: "Detiene una consola gestionada por ISyPocket.",
+            readOnly: false,
+            inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+            handler: async ({ id }) => {
+              const res = await this.consoles.stop({ id });
+              return { summary: `Consola ${res.id} (${res.agent}) detenida`, data: res };
+            },
+          },
+        ],
+      });
+    }
+    return this;
   }
 
   registerServer(spec) {

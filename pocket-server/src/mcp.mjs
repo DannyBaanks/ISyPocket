@@ -5,6 +5,9 @@
 import net from "node:net";
 import path from "node:path";
 import { DeviceOfflineError } from "./device.mjs";
+import { parseScheduleSpec } from "./heartbeat.mjs";
+import { parseSubagentSpec } from "./subagents.mjs";
+import { parseConsoleSpec } from "./consoles.mjs";
 
 export function defaultMcpSocket(env = process.env) {
   if (env.POCKET_MCP_SOCKET) return env.POCKET_MCP_SOCKET;
@@ -55,8 +58,19 @@ export class McpError extends Error {
 
 /** Minimal zero-dependency MCP JSON-RPC client over isymcp-hub's Unix socket. */
 export class IsyMcpHubClient {
-  constructor({ socketPath = defaultMcpSocket(), timeoutMs = 15_000, connectImpl = net.createConnection } = {}) {
-    Object.assign(this, { socketPath, timeoutMs, connectImpl });
+  constructor({ socketPath = defaultMcpSocket(), timeoutMs = 15_000, connectImpl = net.createConnection, allowTuiBridge = false } = {}) {
+    Object.assign(this, { socketPath, timeoutMs, connectImpl, allowTuiBridge });
+  }
+
+  /** Optional opt-in bridge for ISyMCP tui.* console actions ONLY (never shell_exec). */
+  async callTuiAction({ action, arguments: actionArgs = {} }) {
+    if (!this.allowTuiBridge) {
+      throw new McpError("tui_bridge_disabled", "ISyMCP TUI bridge is disabled (set POCKET_ISYMCP_CONSOLES=1)");
+    }
+    if (!["tui.spawn", "tui.capture", "tui.send"].includes(action)) {
+      throw new McpError("tool_not_allowed", `Action ${action} is not allowed on TUI bridge`);
+    }
+    return this.#rawCall({ server: "isymcp", tool: "isymcp", args: { action, arguments: actionArgs } });
   }
 
   async callTool({ server, tool, args = {} }) {
@@ -66,6 +80,10 @@ export class IsyMcpHubClient {
     if (tool === "github_api" && !isAllowedGitHubCall(args)) {
       throw new McpError("github_endpoint_not_allowed", `GitHub call ${args?.method ?? "GET"} ${args?.endpoint ?? ""} is not allowed`);
     }
+    return this.#rawCall({ server, tool, args });
+  }
+
+  #rawCall({ server, tool, args = {} }) {
     return new Promise((resolve, reject) => {
       let settled = false;
       let buf = "";
@@ -437,6 +455,54 @@ export class McpDevice {
       }
       if (kind === "github_public_repo") {
         return this.#runPocketHub(task, { server: "pocket-github", tool: "github_public_repo", args: { repo: detail } });
+      }
+      if (kind === "heartbeat_schedule") {
+        const spec = parseScheduleSpec(task?.request || detail);
+        return this.#runPocketHub(task, {
+          server: "pocket-scheduler",
+          tool: "heartbeat_schedule",
+          args: { ...spec, chatId: task?.chatId ?? null, ownerId: task?.ownerId ?? "demo-user" },
+          allowMutating: true,
+        });
+      }
+      if (kind === "heartbeat_list") {
+        return this.#runPocketHub(task, { server: "pocket-scheduler", tool: "heartbeat_list", args: {} });
+      }
+      if (kind === "heartbeat_cancel") {
+        return this.#runPocketHub(task, { server: "pocket-scheduler", tool: "heartbeat_cancel", args: { id: detail }, allowMutating: true });
+      }
+      if (kind === "subagent_spawn") {
+        const spec = parseSubagentSpec(task?.request || detail);
+        return this.#runPocketHub(task, {
+          server: "pocket-agents",
+          tool: "subagent_spawn",
+          args: { ...spec, chatId: task?.chatId ?? null, ownerId: task?.ownerId ?? "demo-user", parentTaskId: task?.id ?? null },
+          allowMutating: true,
+        });
+      }
+      if (kind === "subagent_list") {
+        return this.#runPocketHub(task, { server: "pocket-agents", tool: "subagent_list", args: {} });
+      }
+      if (kind === "console_spawn") {
+        const spec = parseConsoleSpec(task?.request || detail);
+        return this.#runPocketHub(task, { server: "pocket-consoles", tool: "console_spawn", args: spec, allowMutating: true });
+      }
+      if (kind === "console_list") {
+        return this.#runPocketHub(task, { server: "pocket-consoles", tool: "console_list", args: {} });
+      }
+      if (kind === "console_capture") {
+        const id = detail.match(/CON-\d+/i)?.[0]?.toUpperCase() ?? detail;
+        return this.#runPocketHub(task, { server: "pocket-consoles", tool: "console_capture", args: { id, lines: 40 } });
+      }
+      if (kind === "console_send") {
+        const m = detail.match(/^(CON-\d+)\s*[:\-]?\s*(.+)$/i);
+        if (!m) return { ok: false, reason: "Indica la consola y el texto, ej: CON-1: hola" };
+        return this.#runPocketHub(task, {
+          server: "pocket-consoles",
+          tool: "console_send",
+          args: { id: m[1].toUpperCase(), text: m[2].trim(), submit: true },
+          allowMutating: true,
+        });
       }
     }
 

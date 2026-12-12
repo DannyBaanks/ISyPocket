@@ -30,6 +30,7 @@ export class TaskService {
     this.seenEvents = new Map(); // eventId -> result
     this.recent = new Map(); // sender -> [timestamps]
     this.pendingUnlocks = new Map(); // userId -> { id, expiresAt, chatId }
+    this.lastChatByUser = new Map(); // userId -> last known chatId (for proactive heartbeat/subagent pushes)
     this.log = []; // audit, no message text
   }
 
@@ -70,6 +71,7 @@ export class TaskService {
       this.audit("unlinked_sender", { eventId: msg.eventId });
       return { outcome: "unlinked" };
     }
+    if (msg.chatId) this.lastChatByUser.set(identity.userId, msg.chatId);
 
     // Emergency lock command bypasses rate limit so the owner can always lock YOLO immediately
     if (this.vault && msg.channel !== "app") {

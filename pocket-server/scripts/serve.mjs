@@ -25,6 +25,9 @@ import { MockPlanner, NebiusPlanner } from "../src/planner.mjs";
 import { SimulatedDevice } from "../src/device.mjs";
 import { McpDevice, IsyMcpHubClient, GitHubRestClient, defaultMcpSocket } from "../src/mcp.mjs";
 import { PocketMcpHub } from "../src/pocket_hub.mjs";
+import { HeartbeatScheduler, DEFAULT_JOBS_FILE } from "../src/heartbeat.mjs";
+import { SubagentManager } from "../src/subagents.mjs";
+import { ConsoleOrchestrator } from "../src/consoles.mjs";
 import { RsaApprovalVault, DEFAULT_VAULT_FILE } from "../src/vault.mjs";
 import { SandboxWorkspace, DEFAULT_SANDBOX_ROOT } from "../src/sandbox.mjs";
 import { AutonomousSandboxAgent } from "../src/agent.mjs";
@@ -68,6 +71,7 @@ const planner = wantsNebius
 
 const mockOnly = env.POCKET_MOCK_ONLY === "1";
 const wantsMcp = !mockOnly && env.POCKET_MCP === "1";
+const wantsIsyMcpConsoles = !mockOnly && env.POCKET_ISYMCP_CONSOLES === "1";
 const wantsPocketHub = !mockOnly && env.POCKET_HUB !== "0";
 const wantsGitHubRest = !mockOnly && Boolean(env.GITHUB_TOKEN);
 const wantsSandbox = !mockOnly && env.POCKET_SANDBOX !== "0" && (wantsLinq || wantsPocketHub || wantsMcp || wantsGitHubRest || wantsNebius || wantsNvidiaFixture);
@@ -90,15 +94,19 @@ const pocketHub = wantsPocketHub
     })
   : null;
 
+const llmAgentOptions = {
+  apiKey: wantsNebius ? env.NEBIUS_API_KEY : wantsNvidiaFixture ? env.NVIDIA_API_KEY : null,
+  model: wantsNebius ? env.NEBIUS_MODEL : wantsNvidiaFixture ? nvidiaModel : null,
+  baseUrl: wantsNebius ? "https://api.tokenfactory.nebius.com/v1" : "https://integrate.api.nvidia.com/v1",
+  extraBody: wantsNvidiaFixture ? { chat_template_kwargs: { enable_thinking: false } } : null,
+  providerName: wantsNebius ? "nebius" : wantsNvidiaFixture ? "nvidia-nim-fixture" : "mock",
+};
+
 const sandboxAgent = wantsSandbox
   ? new AutonomousSandboxAgent({
       workspace: sandboxWorkspace,
       hub: pocketHub,
-      apiKey: wantsNebius ? env.NEBIUS_API_KEY : wantsNvidiaFixture ? env.NVIDIA_API_KEY : null,
-      model: wantsNebius ? env.NEBIUS_MODEL : wantsNvidiaFixture ? nvidiaModel : null,
-      baseUrl: wantsNebius ? "https://api.tokenfactory.nebius.com/v1" : "https://integrate.api.nvidia.com/v1",
-      extraBody: wantsNvidiaFixture ? { chat_template_kwargs: { enable_thinking: false } } : null,
-      providerName: wantsNebius ? "nebius" : wantsNvidiaFixture ? "nvidia-nim-fixture" : "mock",
+      ...llmAgentOptions,
     })
   : null;
 
@@ -106,12 +114,16 @@ const simulated = new SimulatedDevice({ id: "demo-iphone", owner: "demo-user" })
 simulated.name = "iPhone de Daniel";
 simulated.model = "Simulado";
 
+const isyMcpClient = (wantsMcp || wantsIsyMcpConsoles)
+  ? new IsyMcpHubClient({ socketPath: defaultMcpSocket(env), allowTuiBridge: wantsIsyMcpConsoles })
+  : null;
+
 const device = (wantsPocketHub || wantsMcp || wantsGitHubRest || sandboxAgent)
   ? new McpDevice({
       id: "demo-iphone",
       owner: "demo-user",
       pocketHub,
-      client: wantsMcp ? new IsyMcpHubClient({ socketPath: defaultMcpSocket(env) }) : null,
+      client: wantsMcp ? isyMcpClient : null,
       githubClient,
       defaultGitHubRepo: env.POCKET_GITHUB_REPO ?? "",
       sandboxAgent,
@@ -127,6 +139,40 @@ const service = new TaskService({
   vault,
   autoApproveReads,
 });
+
+// Attach Heartbeat, Sub-Agents, and Console Orchestrator into PocketMCP Hub
+let heartbeat = null;
+let subagents = null;
+let consoles = null;
+if (pocketHub) {
+  const pushToUser = async (record, text) => {
+    const targetChat = record?.chatId || service.lastChatByUser.get(record?.ownerId ?? "demo-user") || null;
+    if (targetChat) await sender.send(targetChat, text);
+  };
+  heartbeat = new HeartbeatScheduler({
+    jobsFile: env.POCKET_JOBS_FILE || DEFAULT_JOBS_FILE,
+    pocketHub,
+    onNotify: pushToUser,
+    tickMs: Number(env.POCKET_HEARTBEAT_MS ?? 10_000),
+  });
+  subagents = new SubagentManager({
+    workspace: sandboxWorkspace,
+    pocketHub,
+    agentOptions: llmAgentOptions,
+    onComplete: pushToUser,
+  });
+  consoles = new ConsoleOrchestrator({
+    defaultCwd: sandboxWorkspace?.root ?? DEFAULT_SANDBOX_ROOT,
+    isymcpDelegate: wantsIsyMcpConsoles
+      ? async (payload) => {
+          const r = await isyMcpClient.callTuiAction(payload);
+          return r.parsed ?? { text: r.text };
+        }
+      : null,
+  });
+  pocketHub.attachRuntime({ heartbeat, subagents, consoles });
+  heartbeat.start();
+}
 const server = createPocketServer({ service, webhookSecret, appToken, ownerId: "demo-user", profile: { ownerName: "Daniel" } });
 server.listen(port, host, () => {
   const messagingLabel = wantsLinq ? "Linq (real)" : "mock";
@@ -148,8 +194,10 @@ server.listen(port, host, () => {
     : "iPhone simulated";
   const vaultSt = vault?.status();
   const vaultLabel = vaultSt ? (vaultSt.configured ? `RSA-2048 (${vaultSt.expired ? "EXPIRED" : `${vaultSt.daysRemaining}d left`})` : "RSA-2048 (sin frase)") : "off";
-  console.log(`ISyPocket server on http://${host}:${port} · messaging: ${messagingLabel} · planner: ${plannerLabel} · executor: ${executorLabel} · vault: ${vaultLabel}`);
+  const conInfo = consoles ? ` · consoles(${consoles.statusSync().backend}): [${consoles.statusSync().availableAgents.join(",") || "none"}]` : "";
+  console.log(`ISyPocket server on http://${host}:${port} · messaging: ${messagingLabel} · planner: ${plannerLabel} · executor: ${executorLabel} · vault: ${vaultLabel}${conInfo}`);
   if (loaded.length) console.log(`Loaded from .linq.env: ${loaded.join(", ")}`);
   if (!env.POCKET_APP_TOKEN) console.log(`App token for this run: ${appToken}`);
+  console.log(`ChatGPT Custom GPT OpenAPI: http://${host}:${port}/openapi.json`);
   if (host !== "127.0.0.1") console.log("Warning: listening beyond localhost.");
 });

@@ -1,6 +1,16 @@
-// Local HTTP server for the G2 slice. Binds to 127.0.0.1 only.
+// Local HTTP server for ISyPocket. Binds to 127.0.0.1 only.
 //   POST /webhooks/linq            signed Linq webhook (Standard Webhooks)
+//   GET  /openapi.json             OpenAPI 3.1.0 schema for ChatGPT.com Custom GPT Actions
 //   GET  /api/tasks                tasks of the app owner (Bearer app token)
+//   GET  /api/snapshot             full snapshot (tasks, hub, heartbeat, subagents, consoles)
+//   GET  /api/hub                  PocketMCP Hub catalog & stats
+//   GET  /api/hub/describe         inspect one MCP tool schema & policy
+//   POST /api/hub/execute          run a read-only PocketMCP Hub tool (writes -> 403)
+//   GET  /api/heartbeat            Heartbeat scheduler jobs & recent runs
+//   GET  /api/subagents            Background sub-agents status
+//   GET  /api/consoles             Available coding CLIs & managed consoles
+//   GET  /api/consoles/:id/capture Read-only screen capture of a managed console
+//   POST /api/requests             submit a request through the approval gate
 //   POST /api/tasks/:id/decision   {approvalId, approve}
 //   POST /api/devices/retry        retry tasks queued while offline
 import { createServer } from "node:http";
@@ -8,6 +18,8 @@ import { timingSafeEqual } from "node:crypto";
 import { verifyWebhook, parseInbound, WebhookError } from "./linq.mjs";
 import { TaskError } from "./tasks.mjs";
 import { PocketHubError } from "./pocket_hub.mjs";
+import { ConsoleError } from "./consoles.mjs";
+import { buildOpenApiSpec } from "./openapi.mjs";
 import { appSnapshot } from "./appapi.mjs";
 
 const MAX_BODY = 64 * 1024;
@@ -31,6 +43,7 @@ function corsHeaders(req) {
   if (!origin) return {};
   const allowed = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)
     || /^https:\/\/([a-z0-9-]+\.)?shelled\.ai$/.test(origin)
+    || /^https:\/\/(chatgpt\.com|chat\.openai\.com)$/.test(origin)
     || (process.env.POCKET_CORS_ORIGIN && origin === process.env.POCKET_CORS_ORIGIN);
   if (!allowed) return {};
   return {
@@ -58,9 +71,14 @@ export function createPocketServer({ service, webhookSecret, appToken, ownerId, 
     const cors = corsHeaders(req);
     try {
       const url = new URL(req.url, "http://localhost");
-      if (req.method === "OPTIONS" && url.pathname.startsWith("/api/")) {
+      if (req.method === "OPTIONS" && (url.pathname.startsWith("/api/") || url.pathname === "/openapi.json")) {
         res.writeHead(204, cors);
         return res.end();
+      }
+      if (req.method === "GET" && url.pathname === "/openapi.json") {
+        const proto = String(req.headers["x-forwarded-proto"] ?? "http").split(",")[0].trim();
+        const host = req.headers["x-forwarded-host"] ?? req.headers.host ?? "127.0.0.1:8795";
+        return send(res, 200, buildOpenApiSpec({ serverUrl: `${proto}://${host}` }), cors);
       }
       if (req.method === "POST" && url.pathname === "/webhooks/linq") {
         const raw = await readBody(req);
@@ -116,6 +134,29 @@ export function createPocketServer({ service, webhookSecret, appToken, ownerId, 
               const code = err.code === "approval_required" ? 403 : err.code.includes("not_found") ? 404 : 400;
               return send(res, code, { error: err.code, message: err.message }, cors);
             }
+            throw err;
+          }
+        }
+        if (req.method === "GET" && url.pathname === "/api/heartbeat") {
+          return send(res, 200, { heartbeat: pocketHub?.heartbeat ? pocketHub.heartbeat.status() : null }, cors);
+        }
+        if (req.method === "GET" && url.pathname === "/api/subagents") {
+          return send(res, 200, { subagents: pocketHub?.subagents ? pocketHub.subagents.status() : null }, cors);
+        }
+        if (req.method === "GET" && url.pathname === "/api/consoles") {
+          if (!pocketHub?.consoles) return send(res, 200, { consoles: null }, cors);
+          const list = await pocketHub.consoles.list();
+          return send(res, 200, { consoles: { ...pocketHub.consoles.statusSync(), consoles: list } }, cors);
+        }
+        const conCapMatch = url.pathname.match(/^\/api\/consoles\/([A-Za-z0-9_-]+)\/capture$/);
+        if (req.method === "GET" && conCapMatch) {
+          if (!pocketHub?.consoles) return send(res, 404, { error: "consoles_disabled" }, cors);
+          const lines = Number(url.searchParams.get("lines") ?? 40);
+          try {
+            const capture = await pocketHub.consoles.capture({ id: conCapMatch[1], lines });
+            return send(res, 200, { capture }, cors);
+          } catch (err) {
+            if (err instanceof ConsoleError) return send(res, err.code === "not_found" ? 404 : 400, { error: err.code, message: err.message }, cors);
             throw err;
           }
         }

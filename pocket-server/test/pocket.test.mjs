@@ -764,3 +764,181 @@ test("Standalone stdio MCP server (scripts/pocket-hub-mcp.mjs) speaks standard M
   assert.equal(blocked.isError, true);
   assert.match(blocked.text, /approval_required/);
 });
+
+// --- Heartbeat, Sub-Agents, Console Orchestrator & ChatGPT OpenAPI ----------
+
+test("HeartbeatScheduler runs due one-shot & recurring readOnly jobs proactively and blocks mutating jobs", async () => {
+  const { PocketMcpHub } = await import("../src/pocket_hub.mjs");
+  const { HeartbeatScheduler, HeartbeatError, parseScheduleSpec } = await import("../src/heartbeat.mjs");
+
+  const parsed = parseScheduleSpec("Cada 5 minutos revisa salud del equipo");
+  assert.equal(parsed.everySeconds, 300);
+  assert.equal(parsed.kind, "hub_tool");
+  assert.equal(parsed.server, "pocket-system");
+  assert.equal(parsed.tool, "system_health");
+
+  let clock = T0;
+  const hub = new PocketMcpHub({ loadExternalConfig: false });
+  const pushed = [];
+  const hb = new HeartbeatScheduler({
+    pocketHub: hub,
+    persist: false,
+    minIntervalMs: 5000,
+    now: () => clock,
+    onNotify: async (job, text) => { pushed.push({ jobId: job.id, text }); },
+  });
+
+  // Never allow mutating hub tools inside unattended heartbeat loops
+  assert.throws(
+    () => hb.schedule({ title: "evil", kind: "hub_tool", server: "pocket-notes", tool: "notes_add", everySeconds: 30 }),
+    (e) => e instanceof HeartbeatError && e.code === "mutating_blocked",
+  );
+
+  const j1 = hb.schedule({ title: "Tomar agua", kind: "notify", delaySeconds: 30, chatId: "chat-1" });
+  const j2 = hb.schedule({ title: "Check RAM", kind: "hub_tool", server: "pocket-system", tool: "system_health", everySeconds: 10, maxRuns: 2, chatId: "chat-1" });
+
+  // Not due yet
+  assert.equal((await hb.tick()).length, 0);
+
+  // Advance 12s -> j2 fires once
+  clock += 12_000;
+  const f1 = await hb.tick();
+  assert.equal(f1.length, 1);
+  assert.equal(f1[0].jobId, j2.id);
+  assert.match(pushed.at(-1).text, /\[Heartbeat HBJ-2\].*RAM.*Recibo HB-/);
+
+  // Advance 20s -> both j1 (completed after 1 run) and j2 (completed after 2 runs) fire
+  clock += 20_000;
+  const f2 = await hb.tick();
+  assert.equal(f2.length, 2);
+  assert.equal(hb.status().activeCount, 0);
+  assert.equal(pushed.length, 3);
+});
+
+test("SubagentManager spawns async role workers, enforces concurrency cap, and notifies on completion", async () => {
+  const { SubagentManager, SubagentError, parseSubagentSpec } = await import("../src/subagents.mjs");
+  const spec = parseSubagentSpec("Lanza un sub-agente researcher para analizar openai/codex");
+  assert.equal(spec.role, "researcher");
+  assert.match(spec.goal, /openai\/codex/);
+
+  const notices = [];
+  const mgr = new SubagentManager({
+    maxConcurrent: 2,
+    createAgent: ({ role }) => ({
+      async run(goal) {
+        await new Promise((r) => setTimeout(r, 15));
+        return {
+          ok: true,
+          evidence: { summary: `Done (${role}): ${goal.slice(0, 40)}`, receiptCode: "SBX-1", sandboxSteps: 2, toolsUsed: ["hub_discover", "exec"] },
+        };
+      },
+    }),
+    onComplete: async (rec, msg) => { notices.push({ id: rec.id, msg }); },
+  });
+
+  const a1 = mgr.spawn({ role: "coder", goal: "Crear utilitario JSON", chatId: "chat-1" });
+  const a2 = mgr.spawn({ role: "researcher", goal: "Revisar API de GitHub", chatId: "chat-1" });
+  assert.equal(a1.status, "running");
+  assert.throws(() => mgr.spawn({ role: "reviewer", goal: "Tercero" }), (e) => e instanceof SubagentError && e.code === "too_many_subagents");
+
+  const done1 = await mgr.waitFor(a1.id);
+  const done2 = await mgr.waitFor(a2.id);
+  assert.equal(done1.status, "completed");
+  assert.equal(done2.status, "completed");
+  assert.match(done1.receiptCode, /^SUB-\d+$/);
+  assert.equal(notices.length, 2);
+  assert.match(notices[0].msg, /Recibo SUB-/);
+});
+
+test("ConsoleOrchestrator enforces CLI allowlist, strips Linq secrets, manages tmux consoles, and supports ChatGPT /openapi.json", async () => {
+  const { PocketMcpHub } = await import("../src/pocket_hub.mjs");
+  const { HeartbeatScheduler } = await import("../src/heartbeat.mjs");
+  const { SubagentManager } = await import("../src/subagents.mjs");
+  const { ConsoleOrchestrator, ConsoleError, parseConsoleSpec } = await import("../src/consoles.mjs");
+  const { McpDevice } = await import("../src/mcp.mjs");
+
+  const parsed = parseConsoleSpec("Pídele a codex que revise vault.mjs");
+  assert.equal(parsed.agent, "codex");
+  assert.match(parsed.prompt, /vault\.mjs/);
+
+  const calls = [];
+  const fakeExec = async (bin, args, opts) => {
+    calls.push({ bin, args, env: opts?.env });
+    if (args[0] === "capture-pane") return { stdout: "Claude Code ready > auditing pocket_hub.mjs\nOK\n", stderr: "" };
+    return { stdout: "", stderr: "" };
+  };
+  const fakeWhich = (name) => (["tmux", "claude", "codex", "agy"].includes(name) ? `/usr/bin/${name}` : null);
+
+  const consoles = new ConsoleOrchestrator({ defaultCwd: process.cwd(), execImpl: fakeExec, whichImpl: fakeWhich });
+  await assert.rejects(() => consoles.spawn({ agent: "bash", prompt: "rm -rf /" }), (e) => e instanceof ConsoleError && e.code === "agent_not_allowed");
+
+  // Full 9-server PocketMCP Hub + TaskService + HTTP /openapi.json
+  const hub = new PocketMcpHub({ loadExternalConfig: false });
+  const sender = new RecordingSender();
+  const hb = new HeartbeatScheduler({ pocketHub: hub, persist: false, onNotify: async (j, t) => sender.send(j.chatId || "chat-1", t) });
+  const sub = new SubagentManager({
+    pocketHub: hub,
+    createAgent: () => ({ async run() { return { ok: true, evidence: { summary: "Auditoría lista", receiptCode: "SBX-9", sandboxSteps: 1, toolsUsed: ["hub_execute"] } }; } }),
+    onComplete: async (r, t) => sender.send(r.chatId || "chat-1", t),
+  });
+  hub.attachRuntime({ heartbeat: hb, subagents: sub, consoles });
+  assert.equal(hub.discover().serverCount, 8); // 5 base (no sandboxWorkspace here) + 3 runtime
+
+  const dev = new McpDevice({ id: "dev-1", owner: "user-1", pocketHub: hub });
+  const service = new TaskService({
+    identities: new Map([[OWNER, { userId: "user-1", deviceId: "dev-1" }]]),
+    devices: new Map([["dev-1", dev]]),
+    planner: new MockPlanner(),
+    sender,
+    autoApproveReads: true,
+  });
+
+  // Spawning a CLI console ALWAYS requires approval first!
+  const cReq = await service.handleInbound(parseInbound(inbound("Abre consola de claude para auditar pocket_hub.mjs", { eventId: "c1" })));
+  assert.equal(cReq.outcome, "awaiting_approval");
+  assert.equal(calls.length, 0);
+
+  // Approve -> spawns tmux session with prefix isypocket-claude-1 and stripped LINQ_* env
+  const cDone = await service.decide({ taskId: cReq.taskId, approvalId: cReq.approvalId, userId: "user-1", approve: true });
+  assert.equal(cDone.status, STATUS.completed);
+  assert.match(cDone.evidence.summary, /CON-1 \(claude/);
+  assert.equal(calls[0].args[0], "new-session");
+  assert.equal(calls[0].args[3], "isypocket-claude-1");
+  assert.equal(calls[0].env.LINQ_API_KEY, undefined);
+
+  // Read-only console capture auto-runs
+  const capRes = await service.handleInbound(parseInbound(inbound("Captura la consola CON-1", { eventId: "c2" })));
+  assert.equal(capRes.outcome, STATUS.completed);
+  assert.match(sender.sent.at(-1).text, /auditing pocket_hub\.mjs/);
+
+  // HTTP /openapi.json (for ChatGPT.com) + /api/consoles + /api/heartbeat + /api/subagents + /api/snapshot
+  const appToken = randomBytes(16).toString("hex");
+  const server = createPocketServer({ service, webhookSecret: SECRET, appToken, ownerId: "user-1", now: () => T0 });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const auth = { authorization: `Bearer ${appToken}`, "content-type": "application/json" };
+  try {
+    const specRes = await fetch(`${base}/openapi.json`, { headers: { "x-forwarded-proto": "https", "x-forwarded-host": "demo.trycloudflare.com" } });
+    assert.equal(specRes.status, 200);
+    const spec = await specRes.json();
+    assert.equal(spec.openapi, "3.1.0");
+    assert.equal(spec.servers[0].url, "https://demo.trycloudflare.com");
+    assert.ok(spec.paths["/api/requests"]);
+    assert.ok(spec.paths["/api/consoles"]);
+    assert.ok(spec.paths["/api/heartbeat"]);
+    assert.ok(spec.paths["/api/subagents"]);
+
+    const conApi = await (await fetch(`${base}/api/consoles`, { headers: auth })).json();
+    assert.deepEqual(conApi.consoles.availableAgents, ["agy", "claude", "codex"]);
+
+    const capApi = await (await fetch(`${base}/api/consoles/CON-1/capture`, { headers: auth })).json();
+    assert.match(capApi.capture.output, /auditing pocket_hub\.mjs/);
+
+    const snap = await (await fetch(`${base}/api/snapshot`, { headers: auth })).json();
+    assert.ok(snap.heartbeat);
+    assert.ok(snap.subagents);
+    assert.ok(snap.consoles);
+  } finally {
+    server.close();
+  }
+});
