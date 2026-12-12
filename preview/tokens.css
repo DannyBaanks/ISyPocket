@@ -1,0 +1,36 @@
+/* ISyPocket tokens. Same values as Sources/Pocket/PocketTheme.swift. */
+:root, [data-theme="light"] {
+  --background: #F7F3EA;
+  --surface: #FFFDF8;
+  --surface-raised: #FFFFFF;
+  --border: #E4DED1;
+  --text-primary: #1D211F;
+  --text-secondary: #545B56;
+  --accent: #1F7A5A;
+  --accent-soft: #E1EFE7;
+  --on-accent: #FFFFFF;
+  --attention: #8A5A00;
+  --attention-soft: #FBF0D9;
+  --danger: #A8322B;
+  --danger-soft: #F8E3E0;
+  --neutral-soft: #EDE9E0;
+  --space-xs: 4px; --space-s: 8px; --space-m: 12px; --space-l: 16px; --space-xl: 24px;
+  --tap: 44px;
+  --radius-card: 20px; --radius-button: 14px;
+}
+[data-theme="dark"] {
+  --background: #121413;
+  --surface: #1B1F1D;
+  --surface-raised: #232826;
+  --border: #2E3431;
+  --text-primary: #EEF1EC;
+  --text-secondary: #A9B1AB;
+  --accent: #4CC79A;
+  --accent-soft: #1D3329;
+  --on-accent: #0B1F17;
+  --attention: #F2C14E;
+  --attention-soft: #332A16;
+  --danger: #F2867E;
+  --danger-soft: #3A2220;
+  --neutral-soft: #262B28;
+}

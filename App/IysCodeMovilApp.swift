@@ -83,6 +83,9 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var enteredBackground = false
     @State private var forceOnboardingPreview = false
+    @AppStorage(IysAppearance.storageKey) private var appearance = IysAppearance.automatic.rawValue
+    /// ISyPocket opens on its consumer shell; "Modo avanzado" switches to the iSyCode shell.
+    @AppStorage("isypocket.advancedMode") private var advancedMode = false
 
     var body: some View {
         rootContent
@@ -173,6 +176,26 @@ struct RootView: View {
 
     @ViewBuilder
     private var rootContent: some View {
+        if !advancedMode && !forceOnboardingPreview {
+            PocketRootView(appearance: $appearance, openAdvanced: { advancedMode = true })
+        } else {
+            advancedContent
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if advancedMode {
+                        Button { advancedMode = false } label: {
+                            Label("Volver a ISyPocket", systemImage: "chevron.backward")
+                                .font(.footnote.weight(.semibold))
+                                .frame(maxWidth: .infinity, minHeight: 36)
+                        }
+                        .tint(PocketPalette.accent)
+                        .background(OCColor.bgDeep)
+                    }
+                }
+        }
+    }
+
+    @ViewBuilder
+    private var advancedContent: some View {
         if forceOnboardingPreview || (!store.hasCompletedOnboarding && store.backendMode == .unconfigured && !store.isRestoringRuntime) {
             // The onboarding art is drawn for a dark background.
             ConnectionView()

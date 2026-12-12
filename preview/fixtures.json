@@ -1,0 +1,75 @@
+{
+  "_note": "DATOS DE DEMOSTRACIÓN. Espejo de Sources/Pocket/MockPocketDataSource.swift (escenario typical). Tiempos en minutos antes de ahora.",
+  "ownerName": "Daniel",
+  "pocketNumberLabel": "Número de demostración",
+  "messaging": "simulated",
+  "planner": "simulated",
+  "isDemoData": true,
+  "devices": [
+    {
+      "id": "demo-iphone",
+      "name": "iPhone de Daniel",
+      "model": "iPhone de prueba",
+      "connection": "simulated",
+      "lastSeenMinutesAgo": 2,
+      "allowedActions": ["create_note", "open_demo_screen", "summarize_activity"]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "demo-1",
+      "request": "Prepárame una nota para la demo de mañana",
+      "channel": "iMessage",
+      "status": "awaiting_approval",
+      "action": { "kind": "create_note", "detail": "Nota \"Demo de mañana\"" },
+      "deviceID": "demo-iphone",
+      "createdMinutesAgo": 1,
+      "updatedMinutesAgo": 1
+    },
+    {
+      "id": "demo-2",
+      "request": "Abre la pantalla de demo",
+      "channel": "iMessage",
+      "status": "completed",
+      "action": { "kind": "open_demo_screen", "detail": "Pantalla de demo de ISyPocket" },
+      "deviceID": "demo-iphone",
+      "createdMinutesAgo": 42,
+      "updatedMinutesAgo": 40,
+      "evidence": { "summary": "Pantalla de demo abierta (simulado)", "minutesAgo": 40, "receiptCode": "DEMO-4096" }
+    },
+    {
+      "id": "demo-3",
+      "request": "¿Qué tengo pendiente hoy?",
+      "channel": "app",
+      "status": "completed",
+      "action": { "kind": "summarize_activity", "detail": "Resumen de hoy" },
+      "deviceID": "demo-iphone",
+      "createdMinutesAgo": 95,
+      "updatedMinutesAgo": 94,
+      "evidence": { "summary": "Resumen enviado por mensaje (simulado)", "minutesAgo": 94, "receiptCode": "DEMO-4095" }
+    },
+    {
+      "id": "demo-4",
+      "request": "Mándale un mensaje a mi jefe",
+      "channel": "iMessage",
+      "status": "denied",
+      "createdMinutesAgo": 180,
+      "updatedMinutesAgo": 180,
+      "note": "ISyPocket no escribe a otras personas por ti."
+    },
+    {
+      "id": "demo-5",
+      "request": "Crea una nota con la lista del súper",
+      "channel": "iMessage",
+      "status": "failed",
+      "action": { "kind": "create_note", "detail": "Nota \"Súper\"" },
+      "deviceID": "demo-iphone",
+      "createdMinutesAgo": 1500,
+      "updatedMinutesAgo": 1500,
+      "note": "El iPhone no respondió a tiempo. No se creó nada."
+    }
+  ],
+  "approvals": [
+    { "taskID": "demo-1", "requestedBy": "Tú, por iMessage", "expiresInSeconds": 240 }
+  ]
+}

@@ -26,7 +26,7 @@ Fuente del alcance: el compose `isypocket-merry-shipmas-duet-compose-20261212` (
 | Gate | Contenido | Estado |
 |---|---|---|
 | G0 | Inventario, copia aislada, baseline, lectura de playbooks de sponsors | Hecho 2026-12-12 |
-| G1 | UX de consumidor: Inicio, Actividad, Dispositivos, Permisos, Ajustes + estados vacío/cargando/sin conexión/error/denegado/requiere aprobación; accesibilidad | En curso |
+| G1 | UX de consumidor: Inicio, Actividad, Dispositivos, Permisos, Ajustes + estados vacío/cargando/sin conexión/error/denegado/requiere aprobación; accesibilidad | Hecho 2026-12-12 (con datos de demo) |
 | G2 | Rebanada vertical con fixtures: adaptador Linq (firma Standard Webhooks, idempotencia por `event_id`), servicio de tareas, planificador Nebius con catálogo cerrado de acciones (mock por defecto), adaptador de acciones aprobadas | Pendiente |
 | G3 | Casos de prueba del compose, guion de demo, `REPORT.md` con DEMONSTRATED / NOT_DEMONSTRATED / BLOCKED | Pendiente |
 
@@ -37,3 +37,11 @@ Crear cuentas (Linq sandbox, Nebius, Shelled), usar credenciales o gastar crédi
 ## Rollback
 
 ISyPocket es una carpeta aparte sin remotos. Borrarla o volver a `3863d60` deja todo como estaba; el repo original no se tocó.
+
+## Notas de G1 (2026-12-12)
+
+- `Sources/Pocket/` pasa `swiftc -typecheck` contra iPhoneOS 27.3 SDK (`scripts/pocket-typecheck.sh`).
+- `pocket-app/` compila con xtool a un IPA arm64 sin firmar (`dev.isypocket.app`, iOS 16.4+). No se instaló en ningún dispositivo.
+- La app completa (`App/IysCodeMovilApp.swift`) ahora abre ISyPocket y deja *Modo avanzado* para iSyCode. **No verificado por compilación**: el núcleo necesita los insumos fijados de llama/idevice que no se copiaron.
+- Pendiente de decidir con Danny: idioma de la interfaz para la demo (hoy en español), y si la app completa cambia su bundle ID a `dev.isypocket.*` (afecta CI, esquemas de URL y sesiones en segundo plano).
+- Las capturas del README de CI (`--readme-screenshot`) ahora caen en ISyPocket salvo la de conexión; no hay CI en este repo.
