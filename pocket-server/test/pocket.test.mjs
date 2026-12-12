@@ -1,0 +1,230 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { verifyWebhook, signWebhook, parseInbound, RecordingSender, WebhookError } from "../src/linq.mjs";
+import { MockPlanner, NebiusPlanner, validatePlan, PlannerError } from "../src/planner.mjs";
+import { SimulatedDevice } from "../src/device.mjs";
+import { TaskService, STATUS, TaskError } from "../src/tasks.mjs";
+import { createPocketServer } from "../src/server.mjs";
+
+const SECRET = "whsec_" + randomBytes(24).toString("base64");
+const OWNER = "+15550000001"; // fictional test handle
+const T0 = 1_800_000_000_000;
+
+function inbound(text, { eventId = "evt-1", sender = OWNER } = {}) {
+  return {
+    api_version: "v3",
+    event_id: eventId,
+    type: "message.received",
+    created_at: new Date(T0).toISOString(),
+    data: { chat: { id: "chat-1" }, sender_handle: { handle: sender }, parts: [{ type: "text", value: text }] },
+  };
+}
+
+function setup({ planner = new MockPlanner(), device, ttl } = {}) {
+  let clock = T0;
+  const dev = device ?? new SimulatedDevice({ id: "dev-1", owner: "user-1" });
+  const sender = new RecordingSender();
+  const service = new TaskService({
+    identities: new Map([[OWNER, { userId: "user-1", deviceId: "dev-1" }], ["+15550000002", { userId: "user-2", deviceId: "dev-1" }]]),
+    devices: new Map([["dev-1", dev]]),
+    planner,
+    sender,
+    now: () => clock,
+    approvalTtlMs: ttl ?? 5 * 60_000,
+  });
+  return { service, sender, dev, advance: (ms) => { clock += ms; }, now: () => clock };
+}
+
+// --- Linq webhook -------------------------------------------------------
+
+test("valid signature passes", () => {
+  const raw = JSON.stringify(inbound("hola"));
+  const headers = signWebhook({ id: "msg_1", timestamp: T0 / 1000, rawBody: raw, secret: SECRET });
+  assert.equal(verifyWebhook({ headers, rawBody: raw, secret: SECRET, now: T0 }).webhookId, "msg_1");
+});
+
+test("tampered body, wrong secret, stale timestamp and missing headers fail", () => {
+  const raw = JSON.stringify(inbound("hola"));
+  const headers = signWebhook({ id: "msg_1", timestamp: T0 / 1000, rawBody: raw, secret: SECRET });
+  const codeOf = (fn) => { try { fn(); return "ok"; } catch (e) { assert.ok(e instanceof WebhookError); return e.code; } };
+  assert.equal(codeOf(() => verifyWebhook({ headers, rawBody: raw + " ", secret: SECRET, now: T0 })), "bad_signature");
+  assert.equal(codeOf(() => verifyWebhook({ headers, rawBody: raw, secret: "whsec_" + randomBytes(24).toString("base64"), now: T0 })), "bad_signature");
+  assert.equal(codeOf(() => verifyWebhook({ headers, rawBody: raw, secret: SECRET, now: T0 + 6 * 60_000 })), "stale");
+  assert.equal(codeOf(() => verifyWebhook({ headers: {}, rawBody: raw, secret: SECRET, now: T0 })), "missing_headers");
+});
+
+test("parseInbound reads text parts and ignores other events", () => {
+  const msg = parseInbound(inbound("crea una nota"));
+  assert.deepEqual({ eventId: msg.eventId, chatId: msg.chatId, sender: msg.sender, text: msg.text }, { eventId: "evt-1", chatId: "chat-1", sender: OWNER, text: "crea una nota" });
+  assert.equal(parseInbound({ type: "message.delivered", data: {} }), null);
+});
+
+// --- Planner -----------------------------------------------------------------
+
+test("planner only returns catalogue actions", async () => {
+  const p = new MockPlanner();
+  assert.equal((await p.plan('crea una nota "Lista"')).kind, "create_note");
+  assert.equal(await p.plan("transfiere 100 dólares a Juan"), null);
+  assert.equal(validatePlan({ kind: "run_shell", detail: "rm -rf /" }), null);
+  assert.equal(validatePlan({ kind: "create_note", detail: "x".repeat(200) }), null);
+});
+
+test("Nebius planner stays off without key and explicit spend flag", () => {
+  assert.throws(() => new NebiusPlanner({ apiKey: "", model: "m", allowSpend: true }), PlannerError);
+  assert.throws(() => new NebiusPlanner({ apiKey: "k", model: "m" }), PlannerError);
+});
+
+test("Nebius planner validates model output (fake fetch, no network)", async () => {
+  const reply = (content) => async () => ({ ok: true, json: async () => ({ choices: [{ message: { content } }] }) });
+  const ok = new NebiusPlanner({ apiKey: "k", model: "m", allowSpend: true, fetchImpl: reply('{"kind":"summarize_activity","detail":"Resumen"}') });
+  assert.equal((await ok.plan("resume")).kind, "summarize_activity");
+  const bad = new NebiusPlanner({ apiKey: "k", model: "m", allowSpend: true, fetchImpl: reply('{"kind":"send_money","detail":"x"}') });
+  assert.equal(await bad.plan("paga"), null);
+  const down = new NebiusPlanner({ apiKey: "k", model: "m", allowSpend: true, fetchImpl: async () => ({ ok: false, status: 503 }) });
+  await assert.rejects(down.plan("x"), PlannerError);
+});
+
+// --- Task service (G3 cases) ------------------------------------------------
+
+test("happy path: approve once, completed only with evidence", async () => {
+  const { service, sender, dev } = setup();
+  const r = await service.handleInbound(parseInbound(inbound('crea una nota "Regalos"')));
+  assert.equal(r.outcome, "awaiting_approval");
+  assert.equal(dev.executed.length, 0, "nothing runs before approval");
+  const task = await service.decide({ taskId: r.taskId, approvalId: r.approvalId, userId: "user-1", approve: true });
+  assert.equal(task.status, STATUS.completed);
+  assert.match(task.evidence.receiptCode, /^DEMO-\d+$/);
+  assert.equal(task.evidence.simulated, true);
+  await assert.rejects(service.decide({ taskId: r.taskId, approvalId: r.approvalId, userId: "user-1", approve: true }), TaskError);
+  assert.equal(dev.executed.length, 1, "approval is one-time");
+  assert.match(sender.sent.at(-1).text, /Recibo DEMO-/);
+});
+
+test("duplicate event is handled once", async () => {
+  const { service } = setup();
+  const a = await service.handleInbound(parseInbound(inbound("crea una nota")));
+  const b = await service.handleInbound(parseInbound(inbound("crea una nota")));
+  assert.equal(b.duplicate, true);
+  assert.equal(a.taskId, b.taskId);
+  assert.equal(service.tasks.size, 1);
+});
+
+test("unlinked sender gets nothing", async () => {
+  const { service } = setup();
+  const r = await service.handleInbound(parseInbound(inbound("crea una nota", { sender: "+15559999999" })));
+  assert.equal(r.outcome, "unlinked");
+  assert.equal(service.tasks.size, 0);
+});
+
+test("device that is not the sender's is refused", async () => {
+  const { service } = setup();
+  const r = await service.handleInbound(parseInbound(inbound("crea una nota", { sender: "+15550000002" })));
+  assert.equal(r.outcome, "no_device");
+});
+
+test("out-of-catalogue request is denied without approval", async () => {
+  const { service, dev } = setup();
+  const r = await service.handleInbound(parseInbound(inbound("manda un mensaje a mi jefe")));
+  assert.equal(r.outcome, "denied");
+  assert.equal(service.tasks.get(r.taskId).approval, null);
+  assert.equal(dev.executed.length, 0);
+});
+
+test("expired approval is denied", async () => {
+  const { service, dev, advance } = setup({ ttl: 60_000 });
+  const r = await service.handleInbound(parseInbound(inbound("crea una nota")));
+  advance(61_000);
+  const task = await service.decide({ taskId: r.taskId, approvalId: r.approvalId, userId: "user-1", approve: true });
+  assert.equal(task.status, STATUS.denied);
+  assert.equal(dev.executed.length, 0);
+});
+
+test("wrong approval id, other user and human rejection", async () => {
+  const { service, dev } = setup();
+  const r = await service.handleInbound(parseInbound(inbound("crea una nota")));
+  await assert.rejects(service.decide({ taskId: r.taskId, approvalId: "nope", userId: "user-1", approve: true }), { code: "bad_approval" });
+  await assert.rejects(service.decide({ taskId: r.taskId, approvalId: r.approvalId, userId: "user-2", approve: true }), { code: "not_found" });
+  const r2 = await service.handleInbound(parseInbound(inbound("abre la demo", { eventId: "evt-2" })));
+  const t2 = await service.decide({ taskId: r2.taskId, approvalId: r2.approvalId, userId: "user-1", approve: false });
+  assert.equal(t2.status, STATUS.denied);
+  assert.equal(dev.executed.length, 0);
+});
+
+test("offline device queues and retries", async () => {
+  const dev = new SimulatedDevice({ id: "dev-1", owner: "user-1", online: false });
+  const { service } = setup({ device: dev });
+  const r = await service.handleInbound(parseInbound(inbound("crea una nota")));
+  const t = await service.decide({ taskId: r.taskId, approvalId: r.approvalId, userId: "user-1", approve: true });
+  assert.equal(t.status, STATUS.queued);
+  dev.online = true;
+  const [after] = await service.retryQueued();
+  assert.equal(after.status, STATUS.completed);
+});
+
+test("device failure without evidence is failed, not completed", async () => {
+  const dev = new SimulatedDevice({ id: "dev-1", owner: "user-1", failNext: true });
+  const { service } = setup({ device: dev });
+  const r = await service.handleInbound(parseInbound(inbound("crea una nota")));
+  const t = await service.decide({ taskId: r.taskId, approvalId: r.approvalId, userId: "user-1", approve: true });
+  assert.equal(t.status, STATUS.failed);
+  assert.equal(t.evidence, null);
+});
+
+test("provider error creates no task", async () => {
+  const { service, sender } = setup({ planner: new MockPlanner({ failWith: "boom" }) });
+  const r = await service.handleInbound(parseInbound(inbound("crea una nota")));
+  assert.equal(r.outcome, "planner_error");
+  assert.equal(service.tasks.size, 0);
+  assert.match(sender.sent.at(-1).text, /No se hizo nada/);
+});
+
+test("rate limit per sender", async () => {
+  const { service } = setup();
+  const outcomes = [];
+  for (let i = 0; i < 7; i++) outcomes.push((await service.handleInbound(parseInbound(inbound("crea una nota", { eventId: `e${i}` })))).outcome);
+  assert.equal(outcomes.filter((o) => o === "rate_limited").length, 2);
+});
+
+test("audit log and app view carry no message text or chat ids", async () => {
+  const { service } = setup();
+  const secretText = 'crea una nota "mi clave es 1234"';
+  const r = await service.handleInbound(parseInbound(inbound(secretText)));
+  const logText = JSON.stringify(service.log);
+  assert.ok(!logText.includes("1234"));
+  assert.ok(!logText.includes(OWNER));
+  const view = JSON.stringify(service.snapshot("user-1"));
+  assert.ok(!view.includes("chat-1"));
+  assert.ok(!view.includes(OWNER));
+  assert.equal(service.snapshot("user-2").length, 0);
+  assert.ok(r.taskId);
+});
+
+// --- HTTP mock E2E ----------------------------------------------------------
+
+test("HTTP: signed webhook → approve over API → receipt", async () => {
+  const { service } = setup();
+  const appToken = randomBytes(16).toString("hex");
+  const server = createPocketServer({ service, webhookSecret: SECRET, appToken, ownerId: "user-1", now: () => T0 });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const raw = JSON.stringify(inbound('crea una nota "Shipmas"'));
+    const bad = await fetch(`${base}/webhooks/linq`, { method: "POST", body: raw, headers: { "content-type": "application/json" } });
+    assert.equal(bad.status, 401);
+    const headers = signWebhook({ id: "msg_9", timestamp: T0 / 1000, rawBody: raw, secret: SECRET });
+    const ok = await fetch(`${base}/webhooks/linq`, { method: "POST", body: raw, headers: { ...headers, "content-type": "application/json" } });
+    assert.equal((await ok.json()).outcome, "awaiting_approval");
+
+    assert.equal((await fetch(`${base}/api/tasks`)).status, 401);
+    const auth = { authorization: `Bearer ${appToken}`, "content-type": "application/json" };
+    const { tasks } = await (await fetch(`${base}/api/tasks`, { headers: auth })).json();
+    assert.equal(tasks[0].status, "awaiting_approval");
+    const res = await fetch(`${base}/api/tasks/${tasks[0].id}/decision`, { method: "POST", headers: auth, body: JSON.stringify({ approvalId: tasks[0].approval.id, approve: true }) });
+    const { task } = await res.json();
+    assert.equal(task.status, "completed");
+    assert.match(task.evidence.receiptCode, /^DEMO-/);
+  } finally {
+    server.close();
+  }
+});

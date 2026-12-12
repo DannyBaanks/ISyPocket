@@ -1,0 +1,12 @@
+{
+  "name": "isypocket-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ISyPocket G2 slice: Linq webhook -> planner -> one-time approval -> device -> receipt. Mocks by default.",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "demo": "node scripts/demo.mjs"
+  }
+}

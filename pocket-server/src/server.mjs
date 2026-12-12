@@ -1,0 +1,88 @@
+// Local HTTP server for the G2 slice. Binds to 127.0.0.1 only.
+//   POST /webhooks/linq            signed Linq webhook (Standard Webhooks)
+//   GET  /api/tasks                tasks of the app owner (Bearer app token)
+//   POST /api/tasks/:id/decision   {approvalId, approve}
+//   POST /api/devices/retry        retry tasks queued while offline
+import { createServer } from "node:http";
+import { timingSafeEqual } from "node:crypto";
+import { verifyWebhook, parseInbound, WebhookError } from "./linq.mjs";
+import { TaskError } from "./tasks.mjs";
+
+const MAX_BODY = 64 * 1024;
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", (c) => {
+      size += c.length;
+      if (size > MAX_BODY) { reject(Object.assign(new Error("too large"), { status: 413 })); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+}
+
+function send(res, status, body) {
+  res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
+  res.end(JSON.stringify(body));
+}
+
+function sameToken(given, expected) {
+  const a = Buffer.from(given ?? "");
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+export function createPocketServer({ service, webhookSecret, appToken, ownerId, now = () => Date.now() }) {
+  if (!appToken || appToken.length < 16) throw new Error("appToken must be at least 16 chars");
+  return createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url, "http://localhost");
+      if (req.method === "POST" && url.pathname === "/webhooks/linq") {
+        const raw = await readBody(req);
+        try {
+          verifyWebhook({ headers: req.headers, rawBody: raw, secret: webhookSecret, now: now() });
+        } catch (err) {
+          if (err instanceof WebhookError) return send(res, 401, { error: err.code });
+          throw err;
+        }
+        let event;
+        try { event = JSON.parse(raw.toString("utf8")); } catch { return send(res, 400, { error: "bad_json" }); }
+        const msg = parseInbound(event);
+        if (!msg) return send(res, 200, { ignored: true });
+        const result = await service.handleInbound(msg);
+        return send(res, 200, { outcome: result.outcome, duplicate: !!result.duplicate });
+      }
+
+      if (url.pathname.startsWith("/api/")) {
+        const auth = req.headers.authorization?.replace(/^Bearer /, "");
+        if (!sameToken(auth, appToken)) return send(res, 401, { error: "unauthorized" });
+
+        if (req.method === "GET" && url.pathname === "/api/tasks") {
+          return send(res, 200, { tasks: service.snapshot(ownerId), demo: true });
+        }
+        const m = url.pathname.match(/^\/api\/tasks\/([0-9a-f-]{36})\/decision$/);
+        if (req.method === "POST" && m) {
+          let body;
+          try { body = JSON.parse((await readBody(req)).toString("utf8")); } catch { return send(res, 400, { error: "bad_json" }); }
+          if (typeof body.approvalId !== "string" || typeof body.approve !== "boolean") return send(res, 400, { error: "bad_request" });
+          try {
+            const task = await service.decide({ taskId: m[1], approvalId: body.approvalId, userId: ownerId, approve: body.approve });
+            return send(res, 200, { task });
+          } catch (err) {
+            if (err instanceof TaskError) return send(res, err.code === "not_found" ? 404 : 409, { error: err.code });
+            throw err;
+          }
+        }
+        if (req.method === "POST" && url.pathname === "/api/devices/retry") {
+          return send(res, 200, { tasks: await service.retryQueued() });
+        }
+      }
+      return send(res, 404, { error: "not_found" });
+    } catch (err) {
+      return send(res, err.status ?? 500, { error: err.status ? "too_large" : "internal" });
+    }
+  });
+}
