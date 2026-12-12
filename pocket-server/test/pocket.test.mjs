@@ -228,3 +228,30 @@ test("HTTP: signed webhook → approve over API → receipt", async () => {
     server.close();
   }
 });
+
+test("HTTP: app composer request and snapshot in the app's shape", async () => {
+  const { service } = setup();
+  const appToken = randomBytes(16).toString("hex");
+  const server = createPocketServer({ service, webhookSecret: SECRET, appToken, ownerId: "user-1", now: () => T0 });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const auth = { authorization: `Bearer ${appToken}`, "content-type": "application/json" };
+  try {
+    const sub = await (await fetch(`${base}/api/requests`, { method: "POST", headers: auth, body: JSON.stringify({ text: "resume mi día" }) })).json();
+    assert.equal(sub.outcome, "awaiting_approval");
+    const snap = await (await fetch(`${base}/api/snapshot`, { headers: auth })).json();
+    assert.equal(snap.isDemoData, true);
+    assert.equal(snap.tasks[0].channel, "app");
+    assert.equal(snap.tasks[0].status, "awaiting_approval");
+    assert.equal(snap.approvals[0].taskID, snap.tasks[0].id);
+    assert.equal(snap.devices[0].connection, "simulated");
+    const res = await fetch(`${base}/api/tasks/${snap.tasks[0].id}/decision`, { method: "POST", headers: auth, body: JSON.stringify({ approvalId: snap.approvals[0].approvalID, approve: true }) });
+    assert.equal((await res.json()).task.status, "completed");
+    const after = await (await fetch(`${base}/api/snapshot`, { headers: auth })).json();
+    assert.equal(after.approvals.length, 0);
+    assert.match(after.tasks[0].evidence.receiptCode, /^DEMO-/);
+    assert.equal((await fetch(`${base}/api/requests`, { method: "POST", headers: auth, body: JSON.stringify({ text: "  " }) })).status, 400);
+  } finally {
+    server.close();
+  }
+});

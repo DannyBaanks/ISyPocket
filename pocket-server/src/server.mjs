@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { verifyWebhook, parseInbound, WebhookError } from "./linq.mjs";
 import { TaskError } from "./tasks.mjs";
+import { appSnapshot } from "./appapi.mjs";
 
 const MAX_BODY = 64 * 1024;
 
@@ -35,7 +36,7 @@ function sameToken(given, expected) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-export function createPocketServer({ service, webhookSecret, appToken, ownerId, now = () => Date.now() }) {
+export function createPocketServer({ service, webhookSecret, appToken, ownerId, profile = {}, now = () => Date.now() }) {
   if (!appToken || appToken.length < 16) throw new Error("appToken must be at least 16 chars");
   return createServer(async (req, res) => {
     try {
@@ -62,6 +63,22 @@ export function createPocketServer({ service, webhookSecret, appToken, ownerId, 
 
         if (req.method === "GET" && url.pathname === "/api/tasks") {
           return send(res, 200, { tasks: service.snapshot(ownerId), demo: true });
+        }
+        if (req.method === "GET" && url.pathname === "/api/snapshot") {
+          return send(res, 200, appSnapshot(service, { userId: ownerId, ...profile }));
+        }
+        if (req.method === "POST" && url.pathname === "/api/requests") {
+          let body;
+          try { body = JSON.parse((await readBody(req)).toString("utf8")); } catch { return send(res, 400, { error: "bad_json" }); }
+          if (typeof body.text !== "string") return send(res, 400, { error: "bad_request" });
+          try {
+            const result = await service.submitFromApp({ userId: ownerId, text: body.text });
+            const task = result.taskId ? service.view(service.tasks.get(result.taskId)) : null;
+            return send(res, 200, { outcome: result.outcome, task });
+          } catch (err) {
+            if (err instanceof TaskError) return send(res, 400, { error: err.code });
+            throw err;
+          }
         }
         const m = url.pathname.match(/^\/api\/tasks\/([0-9a-f-]{36})\/decision$/);
         if (req.method === "POST" && m) {

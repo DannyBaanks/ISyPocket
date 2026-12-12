@@ -32,6 +32,19 @@ export class TaskService {
     this.log = []; // audit, no message text
   }
 
+  async #notify(chatId, text) {
+    if (chatId) await this.sender.send(chatId, text); // app-originated requests have no chat
+  }
+
+  /** A request typed in the app's composer. Same rules as iMessage; sender = the owner's linked handle. */
+  async submitFromApp({ userId, text }) {
+    const entry = [...this.identities.entries()].find(([, id]) => id.userId === userId);
+    if (!entry) throw new TaskError("not_linked", "User has no linked identity");
+    const trimmed = String(text ?? "").trim().slice(0, 500);
+    if (!trimmed) throw new TaskError("empty", "Empty request");
+    return this.handleInbound({ eventId: `app-${randomUUID()}`, chatId: null, sender: entry[0], text: trimmed, channel: "app" });
+  }
+
   audit(type, fields = {}) {
     this.log.push({ at: new Date(this.now()).toISOString(), type, ...fields });
   }
@@ -53,19 +66,19 @@ export class TaskService {
     const identity = this.identities.get(msg.sender);
     if (!identity) {
       this.audit("unlinked_sender", { eventId: msg.eventId });
-      await this.sender.send(msg.chatId, "Este número no está vinculado a ISyPocket. Abre la app para vincularlo.");
+      await this.#notify(msg.chatId, "Este número no está vinculado a ISyPocket. Abre la app para vincularlo.");
       return { outcome: "unlinked" };
     }
     if (!this.#allow(msg.sender)) {
       this.audit("rate_limited", { userId: identity.userId });
-      await this.sender.send(msg.chatId, "Vas muy rápido. Espera un minuto y vuelve a escribir.");
+      await this.#notify(msg.chatId, "Vas muy rápido. Espera un minuto y vuelve a escribir.");
       return { outcome: "rate_limited" };
     }
 
     const device = this.devices.get(identity.deviceId);
     if (!device || device.owner !== identity.userId) {
       this.audit("device_not_owned", { userId: identity.userId });
-      await this.sender.send(msg.chatId, "No encuentro un iPhone tuyo vinculado.");
+      await this.#notify(msg.chatId, "No encuentro un iPhone tuyo vinculado.");
       return { outcome: "no_device" };
     }
 
@@ -74,7 +87,7 @@ export class TaskService {
       action = await this.planner.plan(msg.text);
     } catch (err) {
       this.audit("planner_error", { userId: identity.userId, error: String(err.message).slice(0, 80) });
-      await this.sender.send(msg.chatId, "No pude entender el pedido ahora mismo. No se hizo nada.");
+      await this.#notify(msg.chatId, "No pude entender el pedido ahora mismo. No se hizo nada.");
       return { outcome: "planner_error" };
     }
 
@@ -83,6 +96,7 @@ export class TaskService {
       ownerId: identity.userId,
       deviceId: device.id,
       chatId: msg.chatId,
+      channel: msg.channel ?? "iMessage",
       request: msg.text.slice(0, 200),
       createdAt: this.now(),
       steps: [{ at: this.now(), status: "received" }],
@@ -98,7 +112,7 @@ export class TaskService {
       task.reason = "Ese pedido no está entre las acciones permitidas.";
       this.#step(task, STATUS.denied);
       this.audit("out_of_catalog", { taskId: task.id });
-      await this.sender.send(msg.chatId, "Todavía no puedo hacer eso. Puedo crear notas, abrir la pantalla de demo o resumir tu actividad.");
+      await this.#notify(msg.chatId, "Todavía no puedo hacer eso. Puedo crear notas, abrir la pantalla de demo o resumir tu actividad.");
       return { outcome: "denied", taskId: task.id };
     }
 
@@ -106,7 +120,7 @@ export class TaskService {
     task.approval = { id: randomUUID(), expiresAt: this.now() + this.approvalTtlMs, used: false };
     this.#step(task, STATUS.awaiting);
     this.audit("awaiting_approval", { taskId: task.id, kind: action.kind });
-    await this.sender.send(msg.chatId, `Quieres: ${CATALOG[action.kind].title}. Apruébalo en ISyPocket en los próximos ${Math.round(this.approvalTtlMs / 60000)} min.`);
+    await this.#notify(msg.chatId, `Quieres: ${CATALOG[action.kind].title}. Apruébalo en ISyPocket en los próximos ${Math.round(this.approvalTtlMs / 60000)} min.`);
     return { outcome: "awaiting_approval", taskId: task.id, approvalId: task.approval.id };
   }
 
@@ -129,7 +143,7 @@ export class TaskService {
       task.reason = "Lo denegaste.";
       this.#step(task, STATUS.denied);
       this.audit("human_denied", { taskId });
-      await this.sender.send(task.chatId, "Listo, no hice nada.");
+      await this.#notify(task.chatId, "Listo, no hice nada.");
       return this.view(task);
     }
     this.audit("human_approved", { taskId });
@@ -161,12 +175,12 @@ export class TaskService {
       task.reason = null;
       this.#step(task, STATUS.completed);
       this.audit("completed", { taskId: task.id, receipt: result.evidence.receiptCode });
-      await this.sender.send(task.chatId, `Hecho: ${result.evidence.summary}. Recibo ${result.evidence.receiptCode}.`);
+      await this.#notify(task.chatId, `Hecho: ${result.evidence.summary}. Recibo ${result.evidence.receiptCode}.`);
     } else {
       task.reason = result?.reason ?? "No hubo prueba de que se hiciera.";
       this.#step(task, STATUS.failed);
       this.audit("failed", { taskId: task.id });
-      await this.sender.send(task.chatId, "No se pudo completar. No se hizo nada.");
+      await this.#notify(task.chatId, "No se pudo completar. No se hizo nada.");
     }
     return this.view(task);
   }
