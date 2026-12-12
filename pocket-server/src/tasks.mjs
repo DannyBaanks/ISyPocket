@@ -24,8 +24,8 @@ export class TaskError extends Error {
 }
 
 export class TaskService {
-  constructor({ identities, devices, planner, sender, now = () => Date.now(), approvalTtlMs = 5 * 60_000, rateLimit = { max: 5, windowMs: 60_000 }, maxEvents = 5000 }) {
-    Object.assign(this, { identities, devices, planner, sender, now, approvalTtlMs, rateLimit, maxEvents });
+  constructor({ identities, devices, planner, sender, now = () => Date.now(), approvalTtlMs = 5 * 60_000, rateLimit = { max: 5, windowMs: 60_000 }, maxEvents = 5000, autoApproveReads = false }) {
+    Object.assign(this, { identities, devices, planner, sender, now, approvalTtlMs, rateLimit, maxEvents, autoApproveReads });
     this.tasks = new Map();
     this.seenEvents = new Map(); // eventId -> result
     this.recent = new Map(); // sender -> [timestamps]
@@ -112,11 +112,16 @@ export class TaskService {
       task.reason = "Ese pedido no está entre las acciones permitidas.";
       this.#step(task, STATUS.denied);
       this.audit("out_of_catalog", { taskId: task.id });
-      await this.#notify(msg.chatId, "Todavía no puedo hacer eso. Puedo crear notas, abrir la pantalla de demo o resumir tu actividad.");
+      await this.#notify(msg.chatId, "Todavía no puedo hacer eso. Puedo buscar en tu memoria, ver tus proyectos, revisar el disco, crear notas, abrir la demo o resumir tu actividad.");
       return { outcome: "denied", taskId: task.id };
     }
 
     task.action = action;
+    if (this.autoApproveReads && CATALOG[action.kind]?.readOnly === true) {
+      this.audit("auto_approved_read", { taskId: task.id, kind: action.kind });
+      const done = await this.#run(task);
+      return { outcome: done.status, taskId: task.id, autoApproved: true };
+    }
     task.approval = { id: randomUUID(), expiresAt: this.now() + this.approvalTtlMs, used: false };
     this.#step(task, STATUS.awaiting);
     this.audit("awaiting_approval", { taskId: task.id, kind: action.kind });

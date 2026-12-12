@@ -49,8 +49,8 @@ export function appSnapshot(service, { userId, ownerName = "Daniel", numberLabel
       expiresAt: iso(t.approval.expiresAt),
       approvalID: t.approval.id,
     })),
-    messaging: "simulated",
+    messaging: service.sender?.constructor?.name === "LinqSender" ? "live" : "simulated",
     planner: service.planner?.constructor?.name === "NebiusPlanner" ? "live" : "simulated",
-    isDemoData: true,
+    isDemoData: !(service.sender?.constructor?.name === "LinqSender" || [...service.devices.values()].some((d) => d.kind !== "simulated")),
   };
 }

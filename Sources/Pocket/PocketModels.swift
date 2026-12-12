@@ -25,12 +25,18 @@ public enum PocketActionKind: String, Codable, CaseIterable, Sendable {
     case createNote = "create_note"
     case openDemoScreen = "open_demo_screen"
     case summarizeActivity = "summarize_activity"
+    case recallMemory = "recall_memory"
+    case listProjects = "list_projects"
+    case checkDisk = "check_disk"
 
     public var title: String {
         switch self {
         case .createNote: return "Crear una nota"
         case .openDemoScreen: return "Abrir la pantalla de demo"
         case .summarizeActivity: return "Resumir tu actividad"
+        case .recallMemory: return "Buscar en tu memoria (ISyMem)"
+        case .listProjects: return "Ver tus proyectos y pendientes"
+        case .checkDisk: return "Revisar espacio en disco"
         }
     }
 
@@ -43,6 +49,12 @@ public enum PocketActionKind: String, Codable, CaseIterable, Sendable {
             return ["Solo abre la pantalla de demo de ISyPocket", "No toca otras apps"]
         case .summarizeActivity:
             return ["Solo usa el historial de ISyPocket", "No lee mensajes ni correos"]
+        case .recallMemory:
+            return ["Solo lectura en tu memoria ISyMem", "No modifica ni comparte notas"]
+        case .listProjects:
+            return ["Solo consulta el índice de proyectos", "No cambia ningún repositorio"]
+        case .checkDisk:
+            return ["Solo lectura de espacio en disco", "No borra ni mueve archivos"]
         }
     }
 
@@ -51,6 +63,9 @@ public enum PocketActionKind: String, Codable, CaseIterable, Sendable {
         case .createNote: return "note.text"
         case .openDemoScreen: return "rectangle.on.rectangle"
         case .summarizeActivity: return "text.alignleft"
+        case .recallMemory: return "brain.head.profile"
+        case .listProjects: return "folder"
+        case .checkDisk: return "internaldrive"
         }
     }
 }

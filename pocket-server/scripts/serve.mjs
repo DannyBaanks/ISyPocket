@@ -5,11 +5,19 @@
 //   LINQ_API_KEY          your Linq key (never printed)
 //   LINQ_WEBHOOK_SECRET   written by scripts/linq-subscribe.mjs
 //   POCKET_OWNER_HANDLE   your own number/handle as Linq reports it (E.164, e.g. +52...)
-// The planner and the iPhone stay simulated in every mode.
+// Real Nebius planner (optional; stays mock unless ALL three are set):
+//   NEBIUS_API_KEY        your Nebius Token Factory key (never printed)
+//   NEBIUS_MODEL          model id (e.g. meta-llama/Meta-Llama-3.1-8B-Instruct)
+//   NEBIUS_ALLOW_SPEND=1  explicit opt-in before any token spend
+// Real ISyMCP Hub executor (optional; allowlisted tools only, never shell):
+//   POCKET_MCP=1          connect to local isymcp-hub Unix socket
+//   POCKET_MCP_SOCKET     optional socket override (default $XDG_RUNTIME_DIR/isymcp/hub.sock)
+//   POCKET_AUTO_APPROVE_READS=1  optional: auto-run read-only queries (writes always need approval)
 import { randomBytes } from "node:crypto";
 import { RecordingSender, LinqSender } from "../src/linq.mjs";
-import { MockPlanner } from "../src/planner.mjs";
+import { MockPlanner, NebiusPlanner } from "../src/planner.mjs";
 import { SimulatedDevice } from "../src/device.mjs";
+import { McpDevice, IsyMcpHubClient, defaultMcpSocket } from "../src/mcp.mjs";
 import { TaskService } from "../src/tasks.mjs";
 import { createPocketServer } from "../src/server.mjs";
 import { loadLocalEnv } from "../src/env.mjs";
@@ -32,18 +40,40 @@ const ownerHandle = wantsLinq ? env.POCKET_OWNER_HANDLE : "+15550000001"; // fic
 const webhookSecret = env.LINQ_WEBHOOK_SECRET ?? "whsec_" + randomBytes(24).toString("base64");
 const sender = wantsLinq ? new LinqSender({ apiKey: env.LINQ_API_KEY, log: (m) => console.error(m) }) : new RecordingSender();
 
-const device = new SimulatedDevice({ id: "demo-iphone", owner: "demo-user" });
-device.name = "iPhone de Daniel";
-device.model = "Simulado";
+const wantsNebius = Boolean(env.NEBIUS_API_KEY && env.NEBIUS_MODEL && env.NEBIUS_ALLOW_SPEND === "1");
+const planner = wantsNebius
+  ? new NebiusPlanner({ apiKey: env.NEBIUS_API_KEY, model: env.NEBIUS_MODEL, allowSpend: true })
+  : new MockPlanner();
+
+const wantsMcp = env.POCKET_MCP === "1";
+const autoApproveReads = env.POCKET_AUTO_APPROVE_READS === "1";
+
+const simulated = new SimulatedDevice({ id: "demo-iphone", owner: "demo-user" });
+simulated.name = "iPhone de Daniel";
+simulated.model = "Simulado";
+
+const device = wantsMcp
+  ? new McpDevice({
+      id: "demo-iphone",
+      owner: "demo-user",
+      client: new IsyMcpHubClient({ socketPath: defaultMcpSocket(env) }),
+      fallback: simulated,
+    })
+  : simulated;
+
 const service = new TaskService({
   identities: new Map([[ownerHandle, { userId: "demo-user", deviceId: "demo-iphone" }]]),
   devices: new Map([["demo-iphone", device]]),
-  planner: new MockPlanner(),
+  planner,
   sender,
+  autoApproveReads,
 });
 const server = createPocketServer({ service, webhookSecret, appToken, ownerId: "demo-user", profile: { ownerName: "Daniel" } });
 server.listen(port, host, () => {
-  console.log(`ISyPocket server on http://${host}:${port} · messaging: ${wantsLinq ? "Linq (real)" : "mock"} · planner: mock · iPhone: simulated`);
+  const messagingLabel = wantsLinq ? "Linq (real)" : "mock";
+  const plannerLabel = wantsNebius ? `Nebius (${env.NEBIUS_MODEL})` : "mock";
+  const executorLabel = wantsMcp ? `ISyMCP (real${autoApproveReads ? ", reads auto" : ""})` : "iPhone simulated";
+  console.log(`ISyPocket server on http://${host}:${port} · messaging: ${messagingLabel} · planner: ${plannerLabel} · executor: ${executorLabel}`);
   if (loaded.length) console.log(`Loaded from .linq.env: ${loaded.join(", ")}`);
   if (!env.POCKET_APP_TOKEN) console.log(`App token for this run: ${appToken}`);
   if (host !== "127.0.0.1") console.log("Warning: listening beyond localhost.");

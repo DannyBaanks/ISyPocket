@@ -3,9 +3,12 @@
 // catalogue, or malformed, becomes "no action".
 
 export const CATALOG = Object.freeze({
-  create_note: { title: "Crear una nota", maxDetail: 60 },
-  open_demo_screen: { title: "Abrir la pantalla de demo", maxDetail: 60 },
-  summarize_activity: { title: "Resumir tu actividad", maxDetail: 60 },
+  create_note: { title: "Crear una nota", maxDetail: 60, readOnly: false },
+  open_demo_screen: { title: "Abrir la pantalla de demo", maxDetail: 60, readOnly: false },
+  summarize_activity: { title: "Resumir tu actividad", maxDetail: 60, readOnly: true },
+  recall_memory: { title: "Buscar en tu memoria (ISyMem)", maxDetail: 80, readOnly: true },
+  list_projects: { title: "Ver tus proyectos y pendientes", maxDetail: 60, readOnly: true },
+  check_disk: { title: "Revisar espacio en disco", maxDetail: 60, readOnly: true },
 });
 
 export class PlannerError extends Error {}
@@ -31,6 +34,17 @@ export class MockPlanner {
     if (/(nota|note)/.test(t)) {
       const title = (text.match(/["“](.+?)["”]/)?.[1] ?? "Prueba ISyPocket").slice(0, 40);
       return validatePlan({ kind: "create_note", detail: `Nota "${title}"` });
+    }
+    if (/(memoria|recuerda|recuerdo|busca en|qu[eé] sabes|memory|recall)/.test(t)) {
+      const quoted = text.match(/["“](.+?)["”]/)?.[1];
+      const cleaned = (quoted ?? text.replace(/.*?(memoria|recuerda|recuerdo|busca en|qu[eé] sabes|memory|recall)\s*(de|sobre|acerca de)?\s*/i, "").replace(/[?¿!.]+$/g, "")).trim() || "isypocket";
+      return validatePlan({ kind: "recall_memory", detail: cleaned.slice(0, 75) });
+    }
+    if (/(proyectos?|projects|pendientes de|qu[eé] pendientes)/.test(t)) {
+      return validatePlan({ kind: "list_projects", detail: "Proyectos y pendientes en ISyMem" });
+    }
+    if (/(disco|espacio|almacenamiento|disk|storage)/.test(t)) {
+      return validatePlan({ kind: "check_disk", detail: "Uso de disco local" });
     }
     if (/(demo|pantalla)/.test(t)) return validatePlan({ kind: "open_demo_screen", detail: "Pantalla de demo de ISyPocket" });
     if (/(resum|pendiente|summary)/.test(t)) return validatePlan({ kind: "summarize_activity", detail: "Resumen de hoy" });

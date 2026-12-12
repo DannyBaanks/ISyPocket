@@ -279,3 +279,82 @@ test("unlinked sender gets no reply", async () => {
   await service.handleInbound(parseInbound(inbound("hola", { sender: "+15559999999", eventId: "u1" })));
   assert.equal(sender.sent.length, 0);
 });
+
+// --- ISyMCP Hub allowlisted executor ----------------------------------------
+
+test("IsyMcpHubClient refuses any tool outside the allowlist", async () => {
+  const { IsyMcpHubClient, McpError } = await import("../src/mcp.mjs");
+  const client = new IsyMcpHubClient({ socketPath: "/nonexistent.sock" });
+  await assert.rejects(client.callTool({ server: "isymcp", tool: "shell_exec", args: { cmd: "id" } }), (e) => e instanceof McpError && e.code === "tool_not_allowed");
+  await assert.rejects(client.callTool({ server: "isyco-gateway", tool: "email_send", args: {} }), (e) => e instanceof McpError && e.code === "tool_not_allowed");
+});
+
+test("McpDevice runs allowlisted tools with non-simulated receipts and delegates fallback actions", async () => {
+  const { McpDevice } = await import("../src/mcp.mjs");
+  const calls = [];
+  const fakeClient = {
+    async callTool(req) {
+      calls.push(req);
+      if (req.tool === "memory_recall") {
+        const parsed = { ok: true, spaces: { shared: { hits: [{ slug: "isypocket-plan", desc: "Agente iMessage + ISyMCP" }] } } };
+        return { isError: false, text: JSON.stringify(parsed), parsed };
+      }
+      if (req.tool === "memory_add") {
+        return { isError: false, text: JSON.stringify({ ok: true }), parsed: { ok: true } };
+      }
+      return { isError: false, text: "{}", parsed: {} };
+    },
+  };
+  const fallback = new SimulatedDevice({ id: "dev-1", owner: "user-1" });
+  const mcp = new McpDevice({ id: "dev-1", owner: "user-1", client: fakeClient, fallback });
+
+  const r1 = await mcp.execute({ id: "t1", action: { kind: "recall_memory", detail: "isypocket" } });
+  assert.equal(r1.ok, true);
+  assert.equal(r1.evidence.simulated, false);
+  assert.match(r1.evidence.receiptCode, /^MCP-\d+$/);
+  assert.match(r1.evidence.summary, /isypocket-plan/);
+  assert.equal(calls[0].server, "isymcp");
+  assert.equal(calls[0].tool, "memory_recall");
+
+  const r2 = await mcp.execute({ id: "t2", action: { kind: "create_note", detail: 'Nota "Idea"' } });
+  assert.equal(r2.ok, true);
+  assert.equal(calls[1].tool, "memory_add");
+  assert.equal(calls[1].args.space, "agent");
+  assert.equal(calls[1].args.destination, "private");
+
+  const r3 = await mcp.execute({ id: "t3", action: { kind: "open_demo_screen", detail: "Demo" } });
+  assert.equal(r3.ok, true);
+  assert.equal(r3.evidence.simulated, true);
+  assert.equal(fallback.executed.length, 1);
+});
+
+test("autoApproveReads runs read-only MCP queries immediately while writes still require approval", async () => {
+  const { McpDevice } = await import("../src/mcp.mjs");
+  const fakeClient = {
+    async callTool({ tool }) {
+      if (tool === "memory_projects") {
+        const parsed = { ok: true, spaces: { shared: { projects: [{ project: "isypocket", memories: 2, todo: 1, fail: 0 }] } } };
+        return { isError: false, text: JSON.stringify(parsed), parsed };
+      }
+      return { isError: false, text: JSON.stringify({ ok: true }), parsed: { ok: true } };
+    },
+  };
+  const dev = new McpDevice({ id: "dev-1", owner: "user-1", client: fakeClient });
+  const sender = new RecordingSender();
+  const service = new TaskService({
+    identities: new Map([[OWNER, { userId: "user-1", deviceId: "dev-1" }]]),
+    devices: new Map([["dev-1", dev]]),
+    planner: new MockPlanner(),
+    sender,
+    autoApproveReads: true,
+  });
+
+  const readRes = await service.handleInbound(parseInbound(inbound("¿Qué proyectos tengo?", { eventId: "r-1" })));
+  assert.equal(readRes.outcome, STATUS.completed);
+  assert.equal(readRes.autoApproved, true);
+  assert.match(sender.sent.at(-1).text, /Recibo MCP-/);
+
+  const writeRes = await service.handleInbound(parseInbound(inbound('Crea una nota "No auto"', { eventId: "w-1" })));
+  assert.equal(writeRes.outcome, "awaiting_approval");
+  assert.equal(dev.executed.length, 1);
+});
