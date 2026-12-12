@@ -28,7 +28,7 @@ Fuente del alcance: el compose `isypocket-merry-shipmas-duet-compose-20261212` (
 | G0 | Inventario, copia aislada, baseline, lectura de playbooks de sponsors | Hecho 2026-12-12 |
 | G1 | UX de consumidor: Inicio, Actividad, Dispositivos, Permisos, Ajustes + estados vacío/cargando/sin conexión/error/denegado/requiere aprobación; accesibilidad | Hecho 2026-12-12 (con datos de demo) |
 | G2 | Rebanada vertical con fixtures: adaptador Linq (firma Standard Webhooks, idempotencia por `event_id`), servicio de tareas, planificador Nebius con catálogo cerrado de acciones (mock por defecto), adaptador de acciones aprobadas | Hecho con mocks: `pocket-server/` (Node sin dependencias), 19 pruebas en verde, `npm run demo`. Falta: Linq/Nebius reales, adaptador real del iPhone, persistencia, conectar la app a `/api/*` |
-| G3 | Casos de prueba del compose, guion de demo, `REPORT.md` con DEMONSTRATED / NOT_DEMONSTRATED / BLOCKED | En curso: los casos del compose ya son pruebas en `pocket-server/test/` |
+| G3 | Casos de prueba del compose, guion de demo, `REPORT.md` con DEMONSTRATED / NOT_DEMONSTRATED / BLOCKED | Hecho para la parte simulada: `REPORT.md` y `DEMO.md`; los casos del compose son pruebas en `pocket-server/test/` |
 
 ## Fuera de alcance sin permiso explícito de Danny
 
