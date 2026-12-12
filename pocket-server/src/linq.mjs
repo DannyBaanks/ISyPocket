@@ -60,7 +60,7 @@ export function signWebhook({ id, timestamp, rawBody, secret }) {
  * Returns null for any other event type: those are acknowledged and ignored.
  */
 export function parseInbound(event) {
-  if (!event || event.type !== "message.received") return null;
+  if (!event || (event.event_type ?? event.type) !== "message.received") return null;
   const data = event.data || {};
   const parts = data.parts || data.message?.parts || [];
   const text = parts.filter((p) => p && p.type === "text").map((p) => String(p.value ?? "")).join("\n").trim();

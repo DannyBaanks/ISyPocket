@@ -57,7 +57,10 @@ test("tampered body, wrong secret, stale timestamp and missing headers fail", ()
 test("parseInbound reads text parts and ignores other events", () => {
   const msg = parseInbound(inbound("crea una nota"));
   assert.deepEqual({ eventId: msg.eventId, chatId: msg.chatId, sender: msg.sender, text: msg.text }, { eventId: "evt-1", chatId: "chat-1", sender: OWNER, text: "crea una nota" });
+  const v3 = parseInbound({ ...inbound("crea una nota"), type: undefined, event_type: "message.received" });
+  assert.deepEqual({ eventId: v3.eventId, chatId: v3.chatId, sender: v3.sender, text: v3.text }, { eventId: "evt-1", chatId: "chat-1", sender: OWNER, text: "crea una nota" });
   assert.equal(parseInbound({ type: "message.delivered", data: {} }), null);
+  assert.equal(parseInbound({ event_type: "message.delivered", data: {} }), null);
 });
 
 // --- Planner -----------------------------------------------------------------
