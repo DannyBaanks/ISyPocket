@@ -216,7 +216,7 @@ export class TaskService {
       task.reason = "Ese pedido no está entre las acciones permitidas.";
       this.#step(task, STATUS.denied);
       this.audit("out_of_catalog", { taskId: task.id });
-      await this.#notify(msg.chatId, "Todavía no puedo hacer eso. Puedo revisar tu GitHub (repos/issues/crear issue), buscar en tu memoria, ver proyectos, revisar el disco, crear notas o resumir tu actividad.");
+      await this.#notify(msg.chatId, "Todavía no puedo hacer eso. Puedo usar PocketMCP Hub (clima, tipo de cambio, leer URLs, salud RAM/CPU, disco, notas, recordatorios, GitHub, agente sandbox) o ver los servidores MCP activos.");
       return { outcome: "denied", taskId: task.id };
     }
 

@@ -2,27 +2,43 @@
 // powered by Nebius Token Factory (or any OpenAI-compatible fixture like NVIDIA NIM).
 // Bounded steps, bounded tokens, jailed workspace, zero secret env leakage.
 import { SandboxWorkspace, SandboxError } from "./sandbox.mjs";
+import { PocketHubError } from "./pocket_hub.mjs";
 
 function clip(text, max = 380) {
   const clean = String(text ?? "").replace(/\s+/g, " ").trim();
   return clean.length > max ? clean.slice(0, max - 1) + "…" : clean;
 }
 
-const SYSTEM_PROMPT = [
-  "You are ISyPocket's autonomous coding & workspace agent running inside an isolated sandbox directory.",
-  "You solve the user's request by calling one JSON tool at a time until done.",
-  "Reply with ONE valid JSON object ONLY (no markdown fences, no extra prose):",
-  '- {"tool":"ls","path":"."}',
-  '- {"tool":"read","path":"relative/file"}',
-  '- {"tool":"write","path":"relative/file","content":"full file content"}',
-  '- {"tool":"exec","cmd":"shell command inside workspace (e.g. python3 script.py, node app.js, ls -la)"}',
-  '- {"tool":"done","summary":"short Spanish summary (<= 320 chars) of what you actually did and verified"}',
-  "Rules: always verify scripts/code by running them with exec before calling done; never fabricate output; stay strictly inside the workspace; answer in Spanish in done.summary.",
-].join("\n");
+function buildSystemPrompt(hub) {
+  const lines = [
+    "You are ISyPocket's autonomous coding & workspace agent running inside an isolated sandbox directory.",
+    "You solve the user's request by calling one JSON tool at a time until done.",
+    "Reply with ONE valid JSON object ONLY (no markdown fences, no extra prose):",
+    '- {"tool":"ls","path":"."}',
+    '- {"tool":"read","path":"relative/file"}',
+    '- {"tool":"write","path":"relative/file","content":"full file content"}',
+    '- {"tool":"exec","cmd":"shell command inside workspace (e.g. python3 script.py, node app.js, ls -la)"}',
+  ];
+  if (hub) {
+    const srvList = hub.discover().servers.map((s) => `${s.server}(${s.tools.map((t) => t.name).join(",")})`).join("; ");
+    lines.push(
+      '- {"tool":"hub_discover","server":"optional","query":"optional"}',
+      '- {"tool":"hub_describe","server":"server_name","toolName":"tool_name"}',
+      '- {"tool":"hub_execute","server":"server_name","toolName":"tool_name","args":{}}',
+      `Connected PocketMCP Hub servers: ${srvList}`,
+    );
+  }
+  lines.push(
+    '- {"tool":"done","summary":"short Spanish summary (<= 320 chars) of what you actually did and verified"}',
+    "Rules: always verify scripts/code by running them with exec before calling done; never fabricate output; stay strictly inside the workspace; answer in Spanish in done.summary.",
+  );
+  return lines.join("\n");
+}
 
 export class AutonomousSandboxAgent {
   constructor({
     workspace = new SandboxWorkspace(),
+    hub = null,
     apiKey = null,
     model = null,
     baseUrl = "https://api.tokenfactory.nebius.com/v1",
@@ -34,7 +50,7 @@ export class AutonomousSandboxAgent {
     maxTokens = 600,
     stepRunner = null, // optional test hook
   } = {}) {
-    Object.assign(this, { workspace, apiKey, model, baseUrl, extraBody, providerName, fetchImpl, maxSteps, timeoutMs, maxTokens, stepRunner });
+    Object.assign(this, { workspace, hub, apiKey, model, baseUrl, extraBody, providerName, fetchImpl, maxSteps, timeoutMs, maxTokens, stepRunner });
     this.counter = 9100;
   }
 
@@ -72,7 +88,7 @@ export class AutonomousSandboxAgent {
 
   async run(goal) {
     const messages = [
-      { role: "system", content: SYSTEM_PROMPT },
+      { role: "system", content: buildSystemPrompt(this.hub) },
       { role: "user", content: String(goal ?? "").slice(0, 600) },
     ];
     const trace = [];
@@ -107,9 +123,24 @@ export class AutonomousSandboxAgent {
         else if (tool === "read") toolResult = this.workspace.read(action.path);
         else if (tool === "write") toolResult = this.workspace.write(action.path, action.content);
         else if (tool === "exec") toolResult = await this.workspace.exec(action.cmd);
-        else toolResult = { error: `Unknown tool: ${String(tool)}` };
+        else if (this.hub && tool === "hub_discover") {
+          toolResult = this.hub.discover({ server: action.server ?? null, query: action.query ?? "" });
+        } else if (this.hub && tool === "hub_describe") {
+          toolResult = this.hub.describe({ server: action.server, tool: action.toolName ?? action.name });
+        } else if (this.hub && tool === "hub_execute") {
+          toolResult = await this.hub.execute({
+            server: action.server,
+            tool: action.toolName ?? action.name,
+            args: action.args ?? action.arguments ?? {},
+            allowMutating: true, // agent_task itself only runs after human/RSA/YOLO approval
+          });
+        } else toolResult = { error: `Unknown tool: ${String(tool)}` };
       } catch (err) {
-        toolResult = { error: err instanceof SandboxError ? `${err.code}: ${err.message}` : String(err.message) };
+        if (err instanceof SandboxError || err instanceof PocketHubError) {
+          toolResult = { error: `${err.code}: ${err.message}` };
+        } else {
+          toolResult = { error: String(err.message) };
+        }
       }
 
       trace.push({ step, tool: String(tool ?? "unknown"), ok: !toolResult?.error });

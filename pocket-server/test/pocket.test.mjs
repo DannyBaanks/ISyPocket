@@ -547,3 +547,220 @@ test("RSA passphrase approves sandbox agent task via iMessage, recommends deleti
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// --- PocketMCP Hub (portable mini-hub, zero ISyMCP dependency) --------------
+
+test("PocketMcpHub enforces SSRF guard, mutating policy, progressive discovery, and built-in servers", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const path = await import("node:path");
+  const { PocketMcpHub, PocketHubError, assertSafePublicUrl } = await import("../src/pocket_hub.mjs");
+  const { SandboxWorkspace } = await import("../src/sandbox.mjs");
+
+  // SSRF guard blocks local, RFC1918, cloud metadata, non-http protocols
+  for (const bad of ["http://127.0.0.1:8795/api/tasks", "http://localhost/admin", "http://169.254.169.254/latest/meta-data", "http://192.168.1.1/", "http://10.0.0.5/", "file:///etc/passwd"]) {
+    assert.throws(() => assertSafePublicUrl(bad), PocketHubError);
+  }
+  assert.equal(assertSafePublicUrl("https://example.com/demo").hostname, "example.com");
+
+  const dir = mkdtempSync(path.join(tmpdir(), "isypocket-hub-"));
+  try {
+    const fakeFetch = async (url) => {
+      if (url.includes("geocoding-api.open-meteo.com")) {
+        return { ok: true, status: 200, json: async () => ({ results: [{ name: "Guadalajara", admin1: "Jalisco", country_code: "MX", latitude: 20.66, longitude: -103.35 }] }) };
+      }
+      if (url.includes("api.open-meteo.com")) {
+        return { ok: true, status: 200, json: async () => ({ current: { temperature_2m: 26.5, apparent_temperature: 27.1, relative_humidity_2m: 42, wind_speed_10m: 11, weather_code: 1 } }) };
+      }
+      if (url.includes("api.frankfurter.dev")) {
+        return { ok: true, status: 200, json: async () => ({ date: "2026-12-12", rates: { MXN: 1985.5 } }) };
+      }
+      if (url.includes("api.github.com/repos/openai/codex")) {
+        return { ok: true, status: 200, json: async () => ({ full_name: "openai/codex", stargazers_count: 12345, forks_count: 999, open_issues_count: 12, language: "Rust", description: "Lightweight coding agent", html_url: "https://github.com/openai/codex" }) };
+      }
+      if (url.includes("example.com/news")) {
+        return { ok: true, status: 200, headers: { get: () => "text/html" }, text: async () => "<html><head><title>Hackathon Live</title></head><body><script>bad()</script><h1>ISyPocket wins</h1></body></html>" };
+      }
+      return { ok: false, status: 404, json: async () => ({ message: "not found" }), text: async () => "" };
+    };
+
+    const hub = new PocketMcpHub({
+      notesFile: path.join(dir, "notes.json"),
+      remindersFile: path.join(dir, "reminders.json"),
+      sandboxWorkspace: new SandboxWorkspace({ root: path.join(dir, "sbx") }),
+      fetchImpl: fakeFetch,
+      loadExternalConfig: false,
+    });
+
+    // Progressive discovery
+    const disc = hub.discover();
+    assert.equal(disc.serverCount, 6);
+    assert.ok(disc.toolCount >= 16);
+    const meta = hub.describe({ server: "pocket-notes", tool: "notes_add" });
+    assert.equal(meta.readOnly, false);
+    assert.equal(meta.requiresApproval, true);
+
+    // Policy: mutating tool refused unless allowMutating=true
+    await assert.rejects(
+      hub.execute({ server: "pocket-notes", tool: "notes_add", args: { text: "Hackathon pitch" } }),
+      (e) => e instanceof PocketHubError && e.code === "approval_required",
+    );
+
+    // Approved write + read search on pocket-notes & pocket-reminders
+    const added = await hub.execute({ server: "pocket-notes", tool: "notes_add", args: { text: "Demo PocketMCP Hub", tag: "hackathon" }, allowMutating: true });
+    assert.match(added.receiptCode, /^HUB-\d+$/);
+    const found = await hub.execute({ server: "pocket-notes", tool: "notes_search", args: { query: "PocketMCP" } });
+    assert.match(found.summary, /Demo PocketMCP Hub/);
+
+    const rem = await hub.execute({ server: "pocket-reminders", tool: "reminder_add", args: { title: "Subir video pitch", when: "hoy 8pm" }, allowMutating: true });
+    assert.match(rem.summary, /R1/);
+    const remList = await hub.execute({ server: "pocket-reminders", tool: "reminder_list", args: {} });
+    assert.match(remList.summary, /Subir video pitch/);
+
+    // Live data & telemetry (no API keys!)
+    const wx = await hub.execute({ server: "pocket-web", tool: "weather_now", args: { location: "Guadalajara" } });
+    assert.match(wx.summary, /Guadalajara.*26\.5°C/);
+    const fx = await hub.execute({ server: "pocket-web", tool: "fx_rate", args: { from: "USD", to: "MXN", amount: 100 } });
+    assert.match(fx.summary, /100 USD = 1985\.50 MXN/);
+    const web = await hub.execute({ server: "pocket-web", tool: "web_fetch", args: { url: "https://example.com/news" } });
+    assert.match(web.summary, /Hackathon Live/);
+    assert.ok(!web.summary.includes("bad()"));
+    const sys = await hub.execute({ server: "pocket-system", tool: "system_health", args: {} });
+    assert.match(sys.summary, /RAM/);
+    const disk = await hub.execute({ server: "pocket-system", tool: "disk_usage", args: {} });
+    assert.match(disk.summary, /GiB libres/);
+    const gh = await hub.execute({ server: "pocket-github", tool: "github_public_repo", args: { repo: "openai/codex" } });
+    assert.match(gh.summary, /openai\/codex.*12345/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Standalone PocketMCP Hub works end-to-end via iMessage, Autonomous Agent, and HTTP /api/hub without ISyMCP", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const path = await import("node:path");
+  const { PocketMcpHub } = await import("../src/pocket_hub.mjs");
+  const { SandboxWorkspace } = await import("../src/sandbox.mjs");
+  const { AutonomousSandboxAgent } = await import("../src/agent.mjs");
+  const { McpDevice } = await import("../src/mcp.mjs");
+
+  const dir = mkdtempSync(path.join(tmpdir(), "isypocket-hub-e2e-"));
+  try {
+    const sbx = new SandboxWorkspace({ root: path.join(dir, "sbx") });
+    const hub = new PocketMcpHub({
+      notesFile: path.join(dir, "notes.json"),
+      remindersFile: path.join(dir, "reminders.json"),
+      sandboxWorkspace: sbx,
+      loadExternalConfig: false,
+      fetchImpl: async (url) => {
+        if (url.includes("geocoding-api")) return { ok: true, status: 200, json: async () => ({ results: [{ name: "CDMX", country_code: "MX", latitude: 19.43, longitude: -99.13 }] }) };
+        return { ok: true, status: 200, json: async () => ({ current: { temperature_2m: 22, apparent_temperature: 22, relative_humidity_2m: 50, wind_speed_10m: 8, weather_code: 0 } }) };
+      },
+    });
+
+    let step = 0;
+    const agent = new AutonomousSandboxAgent({
+      workspace: sbx,
+      hub,
+      stepRunner: async () => {
+        step += 1;
+        if (step === 1) return { tool: "hub_discover", query: "system" };
+        if (step === 2) return { tool: "hub_execute", server: "pocket-system", toolName: "system_health", args: {} };
+        return { tool: "done", summary: "Consulté PocketMCP Hub (pocket-system/system_health) correctamente." };
+      },
+    });
+
+    // Note: client is null -> NO ISyMCP daemon at all!
+    const dev = new McpDevice({ id: "dev-1", owner: "user-1", pocketHub: hub, sandboxAgent: agent });
+    const sender = new RecordingSender();
+    const service = new TaskService({
+      identities: new Map([[OWNER, { userId: "user-1", deviceId: "dev-1" }]]),
+      devices: new Map([["dev-1", dev]]),
+      planner: new MockPlanner(),
+      sender,
+      autoApproveReads: true,
+    });
+
+    // 1) Read-only PocketMCP Hub queries auto-run with HUB-* receipts
+    const rHub = await service.handleInbound(parseInbound(inbound("¿Qué servidores MCP tienes?", { eventId: "h1" })));
+    assert.equal(rHub.outcome, STATUS.completed);
+    assert.match(sender.sent.at(-1).text, /PocketMCP Hub: 6 servidores/);
+
+    const rWx = await service.handleInbound(parseInbound(inbound("Clima en CDMX", { eventId: "h2" })));
+    assert.equal(rWx.outcome, STATUS.completed);
+    assert.match(sender.sent.at(-1).text, /CDMX.*22°C/);
+
+    const rDisk = await service.handleInbound(parseInbound(inbound("¿Cuánto disco libre queda?", { eventId: "h3" })));
+    assert.equal(rDisk.outcome, STATUS.completed);
+    assert.match(sender.sent.at(-1).text, /Disco portable/);
+
+    // 2) Mutating reminder requires approval, then persists in pocket-reminders
+    const rRem = await service.handleInbound(parseInbound(inbound("Recuérdame preparar el demo para mañana 10am", { eventId: "h4" })));
+    assert.equal(rRem.outcome, "awaiting_approval");
+    const approvedRem = await service.decide({ taskId: rRem.taskId, approvalId: rRem.approvalId, userId: "user-1", approve: true });
+    assert.equal(approvedRem.status, STATUS.completed);
+    assert.match(approvedRem.evidence.receiptCode, /^HUB-/);
+
+    // 3) Agent uses hub_discover + hub_execute inside its loop
+    const rAg = await service.handleInbound(parseInbound(inbound("Ejecuta en sandbox un chequeo usando el hub", { eventId: "h5" })));
+    assert.equal(rAg.outcome, "awaiting_approval");
+    const doneAg = await service.decide({ taskId: rAg.taskId, approvalId: rAg.approvalId, userId: "user-1", approve: true });
+    assert.equal(doneAg.status, STATUS.completed);
+    assert.deepEqual(doneAg.evidence.toolsUsed, ["hub_discover", "hub_execute"]);
+
+    // 4) HTTP /api/hub, /api/hub/describe, /api/hub/execute, and /api/snapshot
+    const appToken = randomBytes(16).toString("hex");
+    const server = createPocketServer({ service, webhookSecret: SECRET, appToken, ownerId: "user-1", now: () => T0 });
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const auth = { authorization: `Bearer ${appToken}`, "content-type": "application/json" };
+    try {
+      const { hub: hubSummary } = await (await fetch(`${base}/api/hub`, { headers: auth })).json();
+      assert.equal(hubSummary.serverCount, 6);
+      assert.ok(hubSummary.totalCalls >= 3);
+
+      const { tool } = await (await fetch(`${base}/api/hub/describe?server=pocket-web&tool=weather_now`, { headers: auth })).json();
+      assert.equal(tool.readOnly, true);
+
+      // Read-only direct call allowed
+      const execRead = await fetch(`${base}/api/hub/execute`, { method: "POST", headers: auth, body: JSON.stringify({ server: "pocket-system", tool: "system_health" }) });
+      assert.equal(execRead.status, 200);
+      assert.match((await execRead.json()).result.receiptCode, /^HUB-/);
+
+      // Mutating direct call blocked with 403 approval_required
+      const execMut = await fetch(`${base}/api/hub/execute`, { method: "POST", headers: auth, body: JSON.stringify({ server: "pocket-notes", tool: "notes_add", args: { text: "bypass" } }) });
+      assert.equal(execMut.status, 403);
+      assert.equal((await execMut.json()).error, "approval_required");
+
+      // Snapshot includes hub card
+      const snap = await (await fetch(`${base}/api/snapshot`, { headers: auth })).json();
+      assert.equal(snap.hub.serverCount, 6);
+    } finally {
+      server.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Standalone stdio MCP server (scripts/pocket-hub-mcp.mjs) speaks standard MCP JSON-RPC 2.0", async () => {
+  const path = await import("node:path");
+  const { fileURLToPath } = await import("node:url");
+  const { callStdioMcp } = await import("../src/pocket_hub.mjs");
+
+  const script = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../scripts/pocket-hub-mcp.mjs");
+  const disc = await callStdioMcp({ command: process.execPath, args: [script], tool: "hub_discover", toolArgs: {} });
+  assert.equal(disc.isError, false);
+  assert.equal(disc.parsed.hub, "PocketMCP Hub");
+  assert.equal(disc.parsed.serverCount, 6);
+
+  const blocked = await callStdioMcp({
+    command: process.execPath,
+    args: [script],
+    tool: "hub_execute",
+    toolArgs: { server: "pocket-notes", tool: "notes_add", arguments: { text: "blocked" } },
+  });
+  assert.equal(blocked.isError, true);
+  assert.match(blocked.text, /approval_required/);
+});

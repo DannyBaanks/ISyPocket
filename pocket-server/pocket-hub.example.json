@@ -1,0 +1,19 @@
+{
+  "servers": [
+    {
+      "name": "example-sqlite",
+      "title": "Optional External Stdio MCP",
+      "description": "Copy to .pocket-hub.local.json and set enabled: true to attach any standard stdio MCP server with an explicit tool allowlist.",
+      "enabled": false,
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-everything"],
+      "tools": [
+        {
+          "name": "echo",
+          "description": "Echo test tool",
+          "readOnly": true
+        }
+      ]
+    }
+  ]
+}

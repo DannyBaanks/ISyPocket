@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { verifyWebhook, parseInbound, WebhookError } from "./linq.mjs";
 import { TaskError } from "./tasks.mjs";
+import { PocketHubError } from "./pocket_hub.mjs";
 import { appSnapshot } from "./appapi.mjs";
 
 const MAX_BODY = 64 * 1024;
@@ -86,6 +87,37 @@ export function createPocketServer({ service, webhookSecret, appToken, ownerId, 
         }
         if (req.method === "GET" && url.pathname === "/api/snapshot") {
           return send(res, 200, appSnapshot(service, { userId: ownerId, ...profile }), cors);
+        }
+        const pocketHub = [...service.devices.values()].find((d) => d?.owner === ownerId && d.pocketHub)?.pocketHub ?? null;
+        if (req.method === "GET" && url.pathname === "/api/hub") {
+          return send(res, 200, { hub: pocketHub ? pocketHub.summary() : null }, cors);
+        }
+        if (req.method === "GET" && url.pathname === "/api/hub/describe") {
+          if (!pocketHub) return send(res, 404, { error: "hub_disabled" }, cors);
+          const srv = url.searchParams.get("server") ?? "";
+          const tool = url.searchParams.get("tool") ?? "";
+          try {
+            return send(res, 200, { tool: pocketHub.describe({ server: srv, tool }) }, cors);
+          } catch (err) {
+            if (err instanceof PocketHubError) return send(res, 404, { error: err.code, message: err.message }, cors);
+            throw err;
+          }
+        }
+        if (req.method === "POST" && url.pathname === "/api/hub/execute") {
+          if (!pocketHub) return send(res, 404, { error: "hub_disabled" }, cors);
+          let body;
+          try { body = JSON.parse((await readBody(req)).toString("utf8")); } catch { return send(res, 400, { error: "bad_json" }, cors); }
+          if (typeof body.server !== "string" || typeof body.tool !== "string") return send(res, 400, { error: "bad_request" }, cors);
+          try {
+            const result = await pocketHub.execute({ server: body.server, tool: body.tool, args: body.args ?? body.arguments ?? {}, allowMutating: false });
+            return send(res, 200, { result }, cors);
+          } catch (err) {
+            if (err instanceof PocketHubError) {
+              const code = err.code === "approval_required" ? 403 : err.code.includes("not_found") ? 404 : 400;
+              return send(res, code, { error: err.code, message: err.message }, cors);
+            }
+            throw err;
+          }
         }
         if (req.method === "GET" && url.pathname === "/api/vault/status") {
           return send(res, 200, { vault: service.vault ? service.vault.status() : { configured: false, disabled: true } }, cors);

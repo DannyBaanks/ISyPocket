@@ -12,6 +12,7 @@
     "setup": "node scripts/setup.mjs",
     "doctor": "node scripts/doctor.mjs",
     "subscribe": "node scripts/linq-subscribe.mjs",
-    "start": "node scripts/serve.mjs"
+    "start": "node scripts/serve.mjs",
+    "hub-mcp": "node scripts/pocket-hub-mcp.mjs"
   }
 }

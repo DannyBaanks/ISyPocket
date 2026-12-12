@@ -24,6 +24,7 @@ import { RecordingSender, LinqSender } from "../src/linq.mjs";
 import { MockPlanner, NebiusPlanner } from "../src/planner.mjs";
 import { SimulatedDevice } from "../src/device.mjs";
 import { McpDevice, IsyMcpHubClient, GitHubRestClient, defaultMcpSocket } from "../src/mcp.mjs";
+import { PocketMcpHub } from "../src/pocket_hub.mjs";
 import { RsaApprovalVault, DEFAULT_VAULT_FILE } from "../src/vault.mjs";
 import { SandboxWorkspace, DEFAULT_SANDBOX_ROOT } from "../src/sandbox.mjs";
 import { AutonomousSandboxAgent } from "../src/agent.mjs";
@@ -67,8 +68,9 @@ const planner = wantsNebius
 
 const mockOnly = env.POCKET_MOCK_ONLY === "1";
 const wantsMcp = !mockOnly && env.POCKET_MCP === "1";
+const wantsPocketHub = !mockOnly && env.POCKET_HUB !== "0";
 const wantsGitHubRest = !mockOnly && Boolean(env.GITHUB_TOKEN);
-const wantsSandbox = !mockOnly && env.POCKET_SANDBOX !== "0" && (wantsLinq || wantsMcp || wantsGitHubRest || wantsNebius || wantsNvidiaFixture);
+const wantsSandbox = !mockOnly && env.POCKET_SANDBOX !== "0" && (wantsLinq || wantsPocketHub || wantsMcp || wantsGitHubRest || wantsNebius || wantsNvidiaFixture);
 const autoApproveReads = !mockOnly && env.POCKET_AUTO_APPROVE_READS === "1";
 
 const vault = mockOnly ? null : new RsaApprovalVault({
@@ -76,9 +78,22 @@ const vault = mockOnly ? null : new RsaApprovalVault({
   yoloTtlMs: Number(env.POCKET_YOLO_MINUTES ?? 15) * 60_000,
 });
 
+const sandboxWorkspace = wantsSandbox
+  ? new SandboxWorkspace({ root: env.POCKET_SANDBOX_ROOT || DEFAULT_SANDBOX_ROOT })
+  : null;
+const githubClient = wantsGitHubRest ? new GitHubRestClient({ token: env.GITHUB_TOKEN }) : null;
+const pocketHub = wantsPocketHub
+  ? new PocketMcpHub({
+      sandboxWorkspace,
+      githubClient,
+      defaultGitHubRepo: env.POCKET_GITHUB_REPO ?? "",
+    })
+  : null;
+
 const sandboxAgent = wantsSandbox
   ? new AutonomousSandboxAgent({
-      workspace: new SandboxWorkspace({ root: env.POCKET_SANDBOX_ROOT || DEFAULT_SANDBOX_ROOT }),
+      workspace: sandboxWorkspace,
+      hub: pocketHub,
       apiKey: wantsNebius ? env.NEBIUS_API_KEY : wantsNvidiaFixture ? env.NVIDIA_API_KEY : null,
       model: wantsNebius ? env.NEBIUS_MODEL : wantsNvidiaFixture ? nvidiaModel : null,
       baseUrl: wantsNebius ? "https://api.tokenfactory.nebius.com/v1" : "https://integrate.api.nvidia.com/v1",
@@ -91,12 +106,13 @@ const simulated = new SimulatedDevice({ id: "demo-iphone", owner: "demo-user" })
 simulated.name = "iPhone de Daniel";
 simulated.model = "Simulado";
 
-const device = (wantsMcp || wantsGitHubRest || sandboxAgent)
+const device = (wantsPocketHub || wantsMcp || wantsGitHubRest || sandboxAgent)
   ? new McpDevice({
       id: "demo-iphone",
       owner: "demo-user",
+      pocketHub,
       client: wantsMcp ? new IsyMcpHubClient({ socketPath: defaultMcpSocket(env) }) : null,
-      githubClient: wantsGitHubRest ? new GitHubRestClient({ token: env.GITHUB_TOKEN }) : null,
+      githubClient,
       defaultGitHubRepo: env.POCKET_GITHUB_REPO ?? "",
       sandboxAgent,
       fallback: simulated,
@@ -120,6 +136,10 @@ server.listen(port, host, () => {
       ? `NVIDIA NIM fixture (${nvidiaModel})`
       : "mock";
   const connectorParts = [];
+  if (pocketHub) {
+    const hs = pocketHub.discover();
+    connectorParts.push(`PocketMCP Hub (${hs.serverCount} servers, ${hs.toolCount} tools)`);
+  }
   if (wantsMcp) connectorParts.push("ISyMCP");
   if (wantsGitHubRest) connectorParts.push("GitHub REST");
   if (sandboxAgent) connectorParts.push("Sandbox Agent");

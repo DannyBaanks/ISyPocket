@@ -290,17 +290,89 @@ export function formatGitHubIssueCreated(parsed, repo, fallbackTitle) {
   return clip(`Issue ${num} creado en ${repo}: "${title}"`);
 }
 
+function parseFxSpec(detail) {
+  const s = String(detail ?? "").toUpperCase();
+  const amount = Number(s.match(/\b(\d+(?:\.\d+)?)\b/)?.[1] ?? 1);
+  const aliases = [
+    [/\b(USD|D[OÓ]LAR(?:ES)?)\b/, "USD"],
+    [/\b(MXN|PESO(?:S)?)\b/, "MXN"],
+    [/\b(EUR|EURO(?:S)?)\b/, "EUR"],
+    [/\b(GBP|LIBRA(?:S)?)\b/, "GBP"],
+    [/\b(JPY|YEN(?:ES)?)\b/, "JPY"],
+    [/\b(CAD)\b/, "CAD"],
+  ];
+  const found = [];
+  for (const [re, code] of aliases) {
+    const m = s.match(re);
+    if (m) found.push({ idx: m.index ?? 0, code });
+  }
+  found.sort((a, b) => a.idx - b.idx);
+  const codes = [...new Set(found.map((x) => x.code))];
+  const from = codes[0] ?? "USD";
+  const to = codes[1] ?? (from === "MXN" ? "USD" : "MXN");
+  return { from, to, amount: Number.isFinite(amount) && amount > 0 ? amount : 1 };
+}
+
+function parseReminderSpec(detail) {
+  const text = String(detail ?? "").trim();
+  const m = text.match(/^(.*?)\s+(?:para|el|a\s+las|mañana|hoy|en\s+\d+)\s+(.+)$/i);
+  if (m && m[1].trim()) return { title: m[1].trim(), when: m[0].slice(m[1].length).trim() };
+  const paren = text.match(/^(.*?)\s*\(([^)]+)\)\s*$/);
+  if (paren && paren[1].trim()) return { title: paren[1].trim(), when: paren[2].trim() };
+  return { title: text || "Recordatorio ISyPocket", when: "pronto" };
+}
+
 /**
- * Device/executor adapter backed by ISyMCP Hub and/or portable GitHub REST API,
+ * Device/executor adapter backed by PocketMCP Hub (portable mini-hub),
+ * optional ISyMCP Hub, portable GitHub REST API, and Sandbox Agent,
  * with optional fallback for simulated/iPhone actions.
  */
 export class McpDevice {
-  constructor({ id = "isymcp-hub", owner = "owner", client = null, githubClient = null, defaultGitHubRepo = "", sandboxAgent = null, fallback = null, online = true } = {}) {
-    Object.assign(this, { id, owner, client, githubClient, defaultGitHubRepo, sandboxAgent, fallback, online, executed: [] });
+  constructor({ id = "pocket-hub", owner = "owner", pocketHub = null, client = null, githubClient = null, defaultGitHubRepo = "", sandboxAgent = null, fallback = null, online = true } = {}) {
+    Object.assign(this, { id, owner, pocketHub, client, githubClient, defaultGitHubRepo, sandboxAgent, fallback, online, executed: [] });
     this.kind = "mcp";
-    this.name = client ? "ISyMCP Hub" : sandboxAgent ? "ISyPocket Sandbox" : "Conectores ISyPocket";
-    this.model = client && sandboxAgent ? "ISyMCP + Sandbox" : client ? "ISyMCP Allowlist" : sandboxAgent ? "Sandbox Agent" : "GitHub REST";
+    this.name = pocketHub && client
+      ? "PocketMCP + ISyMCP"
+      : pocketHub
+        ? "PocketMCP Hub"
+        : client
+          ? "ISyMCP Hub"
+          : sandboxAgent
+            ? "ISyPocket Sandbox"
+            : "Conectores ISyPocket";
+    this.model = pocketHub && sandboxAgent
+      ? "PocketMCP Hub + Sandbox"
+      : pocketHub
+        ? "PocketMCP Hub"
+        : client && sandboxAgent
+          ? "ISyMCP + Sandbox"
+          : client
+            ? "ISyMCP Allowlist"
+            : sandboxAgent
+              ? "Sandbox Agent"
+              : "GitHub REST";
     this.counter = 7100;
+  }
+
+  async #runPocketHub(task, { server, tool, args = {}, allowMutating = false }) {
+    if (!this.pocketHub) return null;
+    try {
+      const res = await this.pocketHub.execute({ server, tool, args, allowMutating });
+      this.executed.push(task.id);
+      return {
+        ok: true,
+        evidence: {
+          summary: res.summary,
+          receiptCode: res.receiptCode,
+          recordedAt: res.recordedAt,
+          simulated: false,
+          mcpServer: res.server,
+          mcpTool: res.tool,
+        },
+      };
+    } catch (err) {
+      return { ok: false, reason: clip(err?.message ?? "Error en PocketMCP Hub.", 160) };
+    }
   }
 
   async #callGitHub(args) {
@@ -314,7 +386,7 @@ export class McpDevice {
     const kind = task?.action?.kind;
     const detail = String(task?.action?.detail ?? "").trim();
 
-    // Autonomous coding/workspace agent inside isolated SandboxWorkspace
+    // Autonomous coding/workspace + PocketMCP Hub agent inside isolated SandboxWorkspace
     if (kind === "agent_task") {
       if (!this.sandboxAgent) {
         return { ok: false, reason: "El agente de sandbox no está habilitado." };
@@ -324,7 +396,51 @@ export class McpDevice {
       return res;
     }
 
-    // GitHub actions (work via ISyMCP Hub OR direct GITHUB_TOKEN)
+    // PocketMCP Hub direct actions (100% portable, zero ISyMCP dependency)
+    if (this.pocketHub) {
+      if (kind === "hub_discover") {
+        const query = detail && detail.toLowerCase() !== "all" ? detail : "";
+        const disc = this.pocketHub.discover({ query });
+        this.executed.push(task.id);
+        this.pocketHub.counter += 1;
+        const receiptCode = `HUB-${this.pocketHub.counter}`;
+        const list = disc.servers.map((s) => `${s.server} (${s.tools.length})`).join(", ");
+        return {
+          ok: true,
+          evidence: {
+            summary: clip(`PocketMCP Hub: ${disc.serverCount} servidores, ${disc.toolCount} tools — ${list || "sin coincidencias"}`, 360),
+            receiptCode,
+            recordedAt: new Date().toISOString(),
+            simulated: false,
+            mcpServer: "pocket-hub",
+            mcpTool: "hub_discover",
+          },
+        };
+      }
+      if (kind === "weather") {
+        return this.#runPocketHub(task, { server: "pocket-web", tool: "weather_now", args: { location: detail || "Ciudad de México" } });
+      }
+      if (kind === "web_fetch") {
+        return this.#runPocketHub(task, { server: "pocket-web", tool: "web_fetch", args: { url: detail } });
+      }
+      if (kind === "fx_rate") {
+        return this.#runPocketHub(task, { server: "pocket-web", tool: "fx_rate", args: parseFxSpec(detail) });
+      }
+      if (kind === "system_health") {
+        return this.#runPocketHub(task, { server: "pocket-system", tool: "system_health", args: {} });
+      }
+      if (kind === "reminder_add") {
+        return this.#runPocketHub(task, { server: "pocket-reminders", tool: "reminder_add", args: parseReminderSpec(detail), allowMutating: true });
+      }
+      if (kind === "reminder_list") {
+        return this.#runPocketHub(task, { server: "pocket-reminders", tool: "reminder_list", args: {} });
+      }
+      if (kind === "github_public_repo") {
+        return this.#runPocketHub(task, { server: "pocket-github", tool: "github_public_repo", args: { repo: detail } });
+      }
+    }
+
+    // GitHub actions (work via ISyMCP Hub, direct GITHUB_TOKEN, or PocketMCP Hub public fallback)
     if (kind === "github_repos" || kind === "github_issues" || kind === "github_create_issue") {
       let args;
       let repo = null;
@@ -345,8 +461,11 @@ export class McpDevice {
 
       const call = await this.#callGitHub(args);
       if (!call) {
+        if (kind === "github_issues" && this.pocketHub) {
+          return this.#runPocketHub(task, { server: "pocket-github", tool: "github_issues_list", args: { repo } });
+        }
         if (this.fallback) return this.fallback.execute(task);
-        return { ok: false, reason: "GitHub no está configurado (activa POCKET_MCP=1 o agrega GITHUB_TOKEN en .linq.env)." };
+        return { ok: false, reason: "GitHub no está configurado (agrega GITHUB_TOKEN en .linq.env o usa un repo público owner/repo)." };
       }
       const { res, server, tool, prefix } = call;
       if (res.isError || res.parsed?.ok === false) {
@@ -372,11 +491,26 @@ export class McpDevice {
       };
     }
 
-    // ISyMCP Hub local tools
+    // ISyMCP Hub local tools (optional) — with portable PocketMCP Hub equivalents when ISyMCP is not attached
     const spec = MCP_ALLOWLIST[kind];
     if (!spec || !this.client) {
+      if (this.pocketHub) {
+        if (kind === "create_note") {
+          const cleanText = detail.replace(/^Nota\s+/i, "").replace(/^["“]|["”]$/g, "").trim() || detail || "Nota ISyPocket";
+          return this.#runPocketHub(task, { server: "pocket-notes", tool: "notes_add", args: { text: cleanText, kind: "note" }, allowMutating: true });
+        }
+        if (kind === "recall_memory") {
+          return this.#runPocketHub(task, { server: "pocket-notes", tool: "notes_search", args: { query: detail || "isypocket" } });
+        }
+        if (kind === "list_projects") {
+          return this.#runPocketHub(task, { server: "pocket-notes", tool: "notes_list", args: { status: "open" } });
+        }
+        if (kind === "check_disk") {
+          return this.#runPocketHub(task, { server: "pocket-system", tool: "disk_usage", args: {} });
+        }
+      }
       if (this.fallback) return this.fallback.execute(task);
-      return { ok: false, reason: "Acción no disponible sin ISyMCP Hub (activa POCKET_MCP=1)." };
+      return { ok: false, reason: "Acción no disponible en los conectores activos." };
     }
 
     let args;

@@ -1,3 +1,6 @@
 .linq.env
 .pocket-vault.json
+.pocket-notes.json
+.pocket-reminders.json
+.pocket-hub.local.json
 .sandbox-workspace/

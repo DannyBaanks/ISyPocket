@@ -19,6 +19,8 @@ export function appSnapshot(service, { userId, ownerName = "Daniel", numberLabel
   const tasks = [...service.tasks.values()].filter((t) => t.ownerId === userId);
   const deviceIds = new Set(tasks.map((t) => t.deviceId));
   for (const id of service.identities.values()) if (id.userId === userId) deviceIds.add(id.deviceId);
+  const ownedDevices = [...deviceIds].map((id) => service.devices.get(id)).filter((d) => d && d.owner === userId);
+  const pocketHub = ownedDevices.find((d) => d.pocketHub)?.pocketHub ?? null;
 
   return {
     ownerName,
@@ -35,7 +37,7 @@ export function appSnapshot(service, { userId, ownerName = "Daniel", numberLabel
       evidence: t.evidence ? { summary: t.evidence.summary, recordedAt: t.evidence.recordedAt, receiptCode: t.evidence.receiptCode } : null,
       note: t.reason,
     })),
-    devices: [...deviceIds].map((id) => service.devices.get(id)).filter((d) => d && d.owner === userId).map((d) => ({
+    devices: ownedDevices.map((d) => ({
       id: d.id,
       name: d.name ?? "iPhone de demo",
       model: d.model ?? "Simulado",
@@ -49,6 +51,7 @@ export function appSnapshot(service, { userId, ownerName = "Daniel", numberLabel
       expiresAt: iso(t.approval.expiresAt),
       approvalID: t.approval.id,
     })),
+    hub: pocketHub ? pocketHub.summary() : null,
     messaging: service.sender?.constructor?.name === "LinqSender" ? "live" : "simulated",
     planner: service.planner?.constructor?.name === "NebiusPlanner" ? "live" : "simulated",
     isDemoData: !(service.sender?.constructor?.name === "LinqSender" || [...service.devices.values()].some((d) => d.kind !== "simulated")),
