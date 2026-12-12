@@ -3,5 +3,6 @@
 .pocket-notes.json
 .pocket-reminders.json
 .pocket-jobs.json
+.pocket-wake/
 .pocket-hub.local.json
 .sandbox-workspace/

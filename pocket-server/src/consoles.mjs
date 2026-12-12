@@ -4,10 +4,14 @@
 // Security: closed CLI allowlist, execFile (no shell interpolation), session prefix
 // isolation (isypocket-*), and strips ISyPocket/Linq secrets from child env.
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { DEFAULT_SANDBOX_ROOT } from "./sandbox.mjs";
 
+const HERE_DIR = path.dirname(fileURLToPath(import.meta.url));
+export const WORKER_SCRIPT = path.resolve(HERE_DIR, "../scripts/console-worker.mjs");
+export const DEFAULT_WAKE_DIR = path.resolve(HERE_DIR, "../.pocket-wake");
 const SESSION_PREFIX = "isypocket-";
 const POCKET_SECRET_RE = /^(LINQ_|POCKET_APP_TOKEN|POCKET_VAULT|WHSEC)/i;
 
@@ -83,13 +87,16 @@ export function parseConsoleSpec(raw) {
 export class ConsoleOrchestrator {
   constructor({
     defaultCwd = DEFAULT_SANDBOX_ROOT,
+    wakeDir = DEFAULT_WAKE_DIR,
+    wakeUrl = null,
+    heartbeat = null,
     maxConsoles = 6,
     execImpl = defaultExecFile,
     whichImpl = whichBin,
     isymcpDelegate = null, // optional async ({ action, arguments }) => result
     now = () => Date.now(),
   } = {}) {
-    Object.assign(this, { defaultCwd, maxConsoles, execImpl, whichImpl, isymcpDelegate, now });
+    Object.assign(this, { defaultCwd, wakeDir, wakeUrl, heartbeat, maxConsoles, execImpl, whichImpl, isymcpDelegate, now });
     this.consoles = new Map();
     this.seq = 0;
     this.receiptCounter = 9800;
@@ -176,13 +183,115 @@ export class ConsoleOrchestrator {
       id,
       agent: key,
       backend: "tmux",
+      mode: "interactive",
       session,
       cwd: targetCwd,
       prompt: clip(cleanPrompt, 160),
       status: "running",
       createdAt: this.now(),
       receiptCode: `CON-${this.receiptCounter}`,
+      watchId: null,
+      summary: null,
     };
+    this.consoles.set(id, record);
+    return record;
+  }
+
+  /**
+   * Spawn a non-interactive coding CLI task (codex exec / claude -p / agy -p / opencode run)
+   * inside a managed tmux pane wrapped by scripts/console-worker.mjs.
+   * Automatically registers a bidirectional Heartbeat watch (polling + instant wakeup)
+   * so when the CLI finishes it wakes Heartbeat and pushes the real final result.
+   */
+  async spawnTask({ agent = "codex", prompt = "", cwd = null, chatId = null, ownerId = "demo-user", subagentId = null, onComplete = null } = {}) {
+    const key = String(agent ?? "").trim().toLowerCase();
+    const spec = ALLOWED_AGENTS[key];
+    if (!spec) {
+      throw new ConsoleError("agent_not_allowed", `Agente "${agent}" no permitido. Permitidos: ${Object.keys(ALLOWED_AGENTS).join(", ")}.`);
+    }
+    const cleanPrompt = String(prompt ?? "").trim().slice(0, 800);
+    if (!cleanPrompt) throw new ConsoleError("empty_prompt", "Falta la instrucción para el agente CLI.");
+    if (!this.tmuxBin) {
+      throw new ConsoleError("no_tmux", "tmux no está instalado en este equipo.");
+    }
+    const resolvedBin = this.detected[key]?.path ?? this.whichImpl(spec.bin);
+    if (!resolvedBin) {
+      throw new ConsoleError("cli_not_found", `El CLI "${key}" no está instalado en este equipo.`);
+    }
+    const activeCount = [...this.consoles.values()].filter((c) => c.status === "running").length;
+    if (activeCount >= this.maxConsoles) {
+      throw new ConsoleError("too_many_consoles", `Límite alcanzado (${this.maxConsoles} consolas simultáneas).`);
+    }
+
+    const targetCwd = cwd && existsSync(cwd) ? path.resolve(cwd) : this.defaultCwd;
+    this.seq += 1;
+    this.receiptCounter += 1;
+    const id = `CON-${this.seq}`;
+    const session = `${SESSION_PREFIX}${key}-${this.seq}`;
+
+    mkdirSync(this.wakeDir, { recursive: true });
+    let watchId = null;
+    let wakeToken = null;
+    const resultFile = path.join(this.wakeDir, `${id}-${Date.now()}.json`);
+
+    const record = {
+      id,
+      agent: key,
+      backend: "tmux",
+      mode: "task",
+      session,
+      cwd: targetCwd,
+      prompt: clip(cleanPrompt, 160),
+      status: "running",
+      createdAt: this.now(),
+      receiptCode: `CON-${this.receiptCounter}`,
+      watchId: null,
+      resultFile,
+      summary: null,
+    };
+
+    if (this.heartbeat) {
+      const reg = this.heartbeat.registerWatch({
+        label: cleanPrompt,
+        agent: key,
+        consoleId: id,
+        subagentId,
+        resultFile,
+        chatId,
+        ownerId,
+        onPoll: async () => {
+          const alive = await this.#isSessionAlive(session);
+          if (alive) return null;
+          return { done: true, ok: true, summary: `${key} (${id}) terminó su ejecución.`, exitCode: 0 };
+        },
+        onComplete: async (_w, res) => {
+          record.status = res.ok ? "completed" : "failed";
+          record.summary = res.summary;
+          if (onComplete) await onComplete(record, res);
+        },
+      });
+      watchId = reg.watchId;
+      wakeToken = reg.wakeToken;
+      record.watchId = watchId;
+    }
+
+    const workerEnv = {
+      ...cleanConsoleEnv(),
+      ISYPOCKET_WORKER_AGENT: key,
+      ISYPOCKET_WORKER_BIN: resolvedBin,
+      ISYPOCKET_WORKER_PROMPT: cleanPrompt,
+      ISYPOCKET_RESULT_FILE: resultFile,
+      ...(this.wakeUrl ? { ISYPOCKET_WAKE_URL: this.wakeUrl } : {}),
+      ...(watchId ? { ISYPOCKET_WATCH_ID: watchId } : {}),
+      ...(wakeToken ? { ISYPOCKET_WAKE_TOKEN: wakeToken } : {}),
+    };
+
+    await this.execImpl(
+      this.tmuxBin,
+      ["new-session", "-d", "-s", session, "-c", targetCwd, "--", process.execPath, WORKER_SCRIPT],
+      { env: workerEnv },
+    );
+
     this.consoles.set(id, record);
     return record;
   }

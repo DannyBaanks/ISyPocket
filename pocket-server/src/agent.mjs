@@ -1,6 +1,7 @@
 // Autonomous multi-step agent loop inside SandboxWorkspace (Codex / Claude Code style),
 // powered by Nebius Token Factory (or any OpenAI-compatible fixture like NVIDIA NIM).
-// Bounded steps, bounded tokens, jailed workspace, zero secret env leakage.
+// Includes duplicate-call loop-breaker, concrete PocketMCP Hub examples, and real
+// last-result synthesis so users never receive "exec -> exec -> exec".
 import { SandboxWorkspace, SandboxError } from "./sandbox.mjs";
 import { PocketHubError } from "./pocket_hub.mjs";
 
@@ -17,22 +18,34 @@ function buildSystemPrompt(hub) {
     '- {"tool":"ls","path":"."}',
     '- {"tool":"read","path":"relative/file"}',
     '- {"tool":"write","path":"relative/file","content":"full file content"}',
-    '- {"tool":"exec","cmd":"shell command inside workspace (e.g. python3 script.py, node app.js, ls -la)"}',
+    '- {"tool":"exec","cmd":"shell command inside workspace (e.g. python3 script.py, node app.js)"}',
   ];
   if (hub) {
     const srvList = hub.discover().servers.map((s) => `${s.server}(${s.tools.map((t) => t.name).join(",")})`).join("; ");
     lines.push(
-      '- {"tool":"hub_discover","server":"optional","query":"optional"}',
-      '- {"tool":"hub_describe","server":"server_name","toolName":"tool_name"}',
-      '- {"tool":"hub_execute","server":"server_name","toolName":"tool_name","args":{}}',
+      '- {"tool":"hub_execute","server":"server_name","toolName":"tool_name","args":{...}}',
+      '- Example GitHub lookup: {"tool":"hub_execute","server":"pocket-github","toolName":"github_public_repo","args":{"repo":"openai/codex"}}',
+      '- Example Web/Weather: {"tool":"hub_execute","server":"pocket-web","toolName":"weather_now","args":{"location":"Guadalajara"}}',
+      '- {"tool":"hub_discover","server":"optional","query":"optional"} (ONLY if you do not see the tool in the list below)',
       `Connected PocketMCP Hub servers: ${srvList}`,
     );
   }
   lines.push(
-    '- {"tool":"done","summary":"short Spanish summary (<= 320 chars) of what you actually did and verified"}',
-    "Rules: always verify scripts/code by running them with exec before calling done; never fabricate output; stay strictly inside the workspace; answer in Spanish in done.summary.",
+    '- {"tool":"done","summary":"short Spanish summary (<= 320 chars) of the concrete result you got"}',
+    "CRITICAL RULES: NEVER call the same tool with the same arguments twice. You already have the full hub tool list above, so call hub_execute directly instead of hub_discover. Always verify scripts with exec once, then immediately call done with the actual output in Spanish.",
   );
   return lines.join("\n");
+}
+
+function summarizeLastResult(lastUseful, trace) {
+  if (lastUseful) {
+    if (typeof lastUseful.summary === "string" && lastUseful.summary.trim()) return clip(lastUseful.summary, 340);
+    if (typeof lastUseful.stdout === "string" && lastUseful.stdout.trim()) return clip(`Resultado en sandbox: ${lastUseful.stdout}`, 340);
+    if (typeof lastUseful.content === "string" && lastUseful.content.trim()) return clip(lastUseful.content, 340);
+    if (typeof lastUseful.text === "string" && lastUseful.text.trim()) return clip(lastUseful.text, 340);
+  }
+  const uniq = [...new Set(trace.map((t) => t.tool))];
+  return clip(`Agente completó ${trace.length} pasos (${uniq.join(", ")}).`, 340);
 }
 
 export class AutonomousSandboxAgent {
@@ -92,6 +105,8 @@ export class AutonomousSandboxAgent {
       { role: "user", content: String(goal ?? "").slice(0, 600) },
     ];
     const trace = [];
+    const seenCalls = new Map(); // signature -> count
+    let lastUsefulResult = null;
 
     for (let step = 1; step <= this.maxSteps; step++) {
       let action;
@@ -107,7 +122,7 @@ export class AutonomousSandboxAgent {
         return {
           ok: true,
           evidence: {
-            summary: clip(action.summary || "Tarea completada en el sandbox.", 360),
+            summary: clip(action.summary || summarizeLastResult(lastUsefulResult, trace), 360),
             receiptCode: `SBX-${this.counter}`,
             recordedAt: new Date().toISOString(),
             simulated: false,
@@ -115,6 +130,20 @@ export class AutonomousSandboxAgent {
             toolsUsed: trace.map((t) => t.tool),
           },
         };
+      }
+
+      // Loop breaker: refuse repeating the exact same tool call
+      const sig = JSON.stringify(action ?? {});
+      const prevCount = seenCalls.get(sig) ?? 0;
+      seenCalls.set(sig, prevCount + 1);
+      if (prevCount >= 1) {
+        messages.push({ role: "assistant", content: sig });
+        messages.push({
+          role: "user",
+          content: `LOOP BLOCKED: You already executed ${tool} with those exact arguments. Do NOT repeat it. Either call a DIFFERENT tool (e.g. hub_execute, write, exec) or call {"tool":"done","summary":"..."} now with what you already observed.`,
+        });
+        if (prevCount >= 2) break; // escape stubborn loops cleanly into final summary
+        continue;
       }
 
       let toolResult;
@@ -132,7 +161,7 @@ export class AutonomousSandboxAgent {
             server: action.server,
             tool: action.toolName ?? action.name,
             args: action.args ?? action.arguments ?? {},
-            allowMutating: true, // agent_task itself only runs after human/RSA/YOLO approval
+            allowMutating: true,
           });
         } else toolResult = { error: `Unknown tool: ${String(tool)}` };
       } catch (err) {
@@ -143,19 +172,36 @@ export class AutonomousSandboxAgent {
         }
       }
 
+      if (toolResult && !toolResult.error && tool !== "hub_discover" && tool !== "hub_describe") {
+        lastUsefulResult = toolResult;
+      }
+
       trace.push({ step, tool: String(tool ?? "unknown"), ok: !toolResult?.error });
-      messages.push({ role: "assistant", content: JSON.stringify(action) });
+      messages.push({ role: "assistant", content: sig });
       messages.push({
         role: "user",
-        content: `Tool result (${tool}): ${JSON.stringify(toolResult).slice(0, 2500)}\nContinue with next JSON tool call or {"tool":"done","summary":"..."}.`,
+        content: `Tool result (${tool}): ${JSON.stringify(toolResult).slice(0, 2500)}\nNow either call a DIFFERENT next tool or finish immediately with {"tool":"done","summary":"<short Spanish answer with the actual result>"}.`,
       });
+    }
+
+    // Final synthesis turn if model ran out of steps without calling done
+    let finalSummary = summarizeLastResult(lastUsefulResult, trace);
+    if (!this.stepRunner && this.apiKey && this.model) {
+      try {
+        messages.push({
+          role: "user",
+          content: 'Step limit reached. Reply ONLY with {"tool":"done","summary":"<concrete Spanish summary of the actual result obtained above, <= 300 chars>"}.',
+        });
+        const synth = await this.#nextStep(messages);
+        if (synth?.summary) finalSummary = clip(synth.summary, 360);
+      } catch {}
     }
 
     this.counter += 1;
     return {
       ok: true,
       evidence: {
-        summary: clip(`Agente completó ${trace.length} pasos en sandbox (${trace.map((t) => t.tool).join(" → ")}).`, 340),
+        summary: finalSummary,
         receiptCode: `SBX-${this.counter}`,
         recordedAt: new Date().toISOString(),
         simulated: false,

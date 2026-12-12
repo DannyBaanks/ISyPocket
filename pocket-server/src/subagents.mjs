@@ -20,6 +20,8 @@ export class SubagentError extends Error {
   constructor(code, message) { super(message); this.code = code; }
 }
 
+const CLI_AGENT_RE = /\b(codex|claude(?:\s*code)?|agy|antigravity|opencode|openisy|gemini)\b/i;
+
 export function parseSubagentSpec(raw) {
   const text = String(raw ?? "").trim();
   const lower = text.toLowerCase();
@@ -31,24 +33,39 @@ export function parseSubagentSpec(raw) {
   const explicit = lower.match(/\b(coder|researcher|reviewer|monitor)\b/);
   if (explicit) role = explicit[1];
 
+  // Detect if user explicitly asked for a local CLI sub-agent (codex/claude/agy/opencode/gemini),
+  // excluding repo references like "openai/codex"
+  const withoutRepos = text.replace(/\b[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\b/g, "");
+  const cliMatch = withoutRepos.match(CLI_AGENT_RE);
+  let cliAgent = null;
+  if (cliMatch) {
+    const m = cliMatch[1].toLowerCase();
+    if (m.startsWith("claude")) cliAgent = "claude";
+    else if (m === "antigravity" || m === "agy") cliAgent = "agy";
+    else if (m === "openisy" || m === "opencode") cliAgent = "opencode";
+    else cliAgent = m;
+  }
+
   const goal = text
-    .replace(/^(?:lanza|crea|despacha|inicia|corre|spawn)\s+(?:un\s+)?sub[- ]?agente\s*(?:de\s+|como\s+|rol\s+)?(?:coder|researcher|reviewer|monitor)?\s*(?:para|que|:)?\s*/i, "")
+    .replace(/^(?:ejecuta|lanza|crea|despacha|inicia|corre|spawn)\s+(?:un\s+)?sub[- ]?agente\s*(?:de\s+|con\s+|como\s+|rol\s+)?(?:coder|researcher|reviewer|monitor|codex|claude(?:\s*code)?|agy|antigravity|opencode|gemini)?\s*(?:para\s+que|para|que|:)?\s*/i, "")
+    .replace(/\s*(?:y\s+)?av[ií]same\s+cuando\s+termine[.!]?$/i, "")
     .trim() || text;
 
-  return { role, goal: clip(goal, 320) };
+  return { role, cliAgent, goal: clip(goal, 320) };
 }
 
 export class SubagentManager {
   constructor({
     workspace = null,
     pocketHub = null,
+    consoles = null,
     agentOptions = {},
     createAgent = null, // optional factory ({ role, workspace, hub }) => AutonomousSandboxAgent
     onComplete = null,  // async (record, text) => void
     maxConcurrent = 4,
     now = () => Date.now(),
   } = {}) {
-    Object.assign(this, { workspace, pocketHub, agentOptions, createAgent, onComplete, maxConcurrent, now });
+    Object.assign(this, { workspace, pocketHub, consoles, agentOptions, createAgent, onComplete, maxConcurrent, now });
     this.agents = new Map();
     this.promises = new Map();
     this.seq = 0;
@@ -61,8 +78,8 @@ export class SubagentManager {
     return n;
   }
 
-  /** Launch a sub-agent asynchronously. Returns immediately with tracking record & receipt. */
-  spawn({ role = "coder", goal, chatId = null, ownerId = "demo-user", parentTaskId = null }) {
+  /** Launch a sub-agent asynchronously. Uses real CLI + bidirectional Heartbeat watch when cliAgent is requested. */
+  async spawn({ role = "coder", cliAgent = null, goal, chatId = null, ownerId = "demo-user", parentTaskId = null }) {
     const cleanRole = SUBAGENT_ROLES[role] ? role : "coder";
     const cleanGoal = clip(goal, 400);
     if (!cleanGoal) throw new SubagentError("empty_goal", "Falta el objetivo del sub-agente.");
@@ -75,7 +92,10 @@ export class SubagentManager {
     const startedAt = this.now();
     const record = {
       id,
-      role: cleanRole,
+      role: cliAgent ? cliAgent : cleanRole,
+      cliAgent: cliAgent || null,
+      consoleId: null,
+      watchId: null,
       goal: cleanGoal,
       ownerId,
       chatId,
@@ -91,6 +111,45 @@ export class SubagentManager {
       error: null,
     };
     this.agents.set(id, record);
+
+    // Real CLI sub-agent (codex / claude / agy / opencode) backed by ConsoleOrchestrator + Bidirectional Heartbeat Watch!
+    if (cliAgent && this.consoles) {
+      let resolveDone;
+      const donePromise = new Promise((r) => { resolveDone = r; });
+      this.promises.set(id, donePromise);
+      try {
+        const con = await this.consoles.spawnTask({
+          agent: cliAgent,
+          prompt: cleanGoal,
+          chatId,
+          ownerId,
+          subagentId: id,
+          onComplete: async (_conRec, res) => {
+            if (record.status === "cancelled") return resolveDone(record);
+            const finishedAt = this.now();
+            record.finishedAt = finishedAt;
+            record.durationMs = Math.max(0, finishedAt - startedAt);
+            record.status = res.ok ? "completed" : "failed";
+            record.summary = clip(res.summary, 340);
+            record.receiptCode = res.receiptCode;
+            record.toolsUsed = [cliAgent, res.wokeBy || "heartbeat"];
+            record.steps = 1;
+            if (!res.ok) record.error = record.summary;
+            resolveDone(record);
+          },
+        });
+        record.consoleId = con.id;
+        record.watchId = con.watchId;
+        return this.view(record);
+      } catch (err) {
+        record.status = "failed";
+        record.finishedAt = this.now();
+        record.durationMs = Math.max(0, record.finishedAt - startedAt);
+        record.error = clip(err?.message ?? "No se pudo lanzar el CLI.", 200);
+        resolveDone(record);
+        throw err;
+      }
+    }
 
     const runner = this.createAgent
       ? this.createAgent({ role: cleanRole, workspace: this.workspace, hub: this.pocketHub })
@@ -181,6 +240,9 @@ export class SubagentManager {
     return {
       id: r.id,
       role: r.role,
+      cliAgent: r.cliAgent ?? null,
+      consoleId: r.consoleId ?? null,
+      watchId: r.watchId ?? null,
       goal: r.goal,
       status: r.status,
       startedAt: new Date(r.startedAt).toISOString(),

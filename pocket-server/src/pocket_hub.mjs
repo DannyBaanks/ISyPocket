@@ -292,9 +292,11 @@ export class PocketMcpHub {
               required: ["goal"],
             },
             handler: async (params) => {
-              const rec = this.subagents.spawn(params);
+              const rec = await this.subagents.spawn(params);
+              const watchNote = rec.watchId ? ` · Heartbeat ${rec.watchId} esperando resultado` : " · te aviso al terminar";
+              const conNote = rec.consoleId ? ` en consola ${rec.consoleId}` : "";
               return {
-                summary: `Sub-agente ${rec.id} (${rec.role}) lanzado en 2º plano: "${clip(rec.goal, 90)}" (te aviso al terminar)`,
+                summary: `Sub-agente ${rec.id} (${rec.role}${conNote}) lanzado: "${clip(rec.goal, 90)}" (${watchNote.replace(/^ · /, "")})`,
                 data: rec,
               };
             },

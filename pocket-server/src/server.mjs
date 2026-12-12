@@ -18,6 +18,7 @@ import { timingSafeEqual } from "node:crypto";
 import { verifyWebhook, parseInbound, WebhookError } from "./linq.mjs";
 import { TaskError } from "./tasks.mjs";
 import { PocketHubError } from "./pocket_hub.mjs";
+import { HeartbeatError } from "./heartbeat.mjs";
 import { ConsoleError } from "./consoles.mjs";
 import { buildOpenApiSpec } from "./openapi.mjs";
 import { appSnapshot } from "./appapi.mjs";
@@ -94,6 +95,31 @@ export function createPocketServer({ service, webhookSecret, appToken, ownerId, 
         if (!msg) return send(res, 200, { ignored: true });
         const result = await service.handleInbound(msg);
         return send(res, 200, { outcome: result.outcome, duplicate: !!result.duplicate });
+      }
+
+      // Bidirectional Heartbeat wakeup endpoint (authenticated by per-watch one-time wakeToken, not appToken)
+      if (req.method === "POST" && url.pathname === "/api/heartbeat/wake") {
+        const pocketHub = [...service.devices.values()].find((d) => d?.owner === ownerId && d.pocketHub)?.pocketHub ?? null;
+        if (!pocketHub?.heartbeat) return send(res, 404, { error: "heartbeat_disabled" }, cors);
+        let body;
+        try { body = JSON.parse((await readBody(req)).toString("utf8")); } catch { return send(res, 400, { error: "bad_json" }, cors); }
+        try {
+          const woken = await pocketHub.heartbeat.wake({
+            watchId: body.watchId,
+            wakeToken: body.wakeToken,
+            ok: body.ok !== false,
+            summary: body.summary ?? "",
+            output: body.output ?? "",
+            exitCode: body.exitCode ?? 0,
+          });
+          return send(res, 200, woken, cors);
+        } catch (err) {
+          if (err instanceof HeartbeatError) {
+            const st = err.code === "bad_wake_token" ? 401 : 404;
+            return send(res, st, { error: err.code, message: err.message }, cors);
+          }
+          throw err;
+        }
       }
 
       if (url.pathname.startsWith("/api/")) {

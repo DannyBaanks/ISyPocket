@@ -836,10 +836,10 @@ test("SubagentManager spawns async role workers, enforces concurrency cap, and n
     onComplete: async (rec, msg) => { notices.push({ id: rec.id, msg }); },
   });
 
-  const a1 = mgr.spawn({ role: "coder", goal: "Crear utilitario JSON", chatId: "chat-1" });
-  const a2 = mgr.spawn({ role: "researcher", goal: "Revisar API de GitHub", chatId: "chat-1" });
+  const a1 = await mgr.spawn({ role: "coder", goal: "Crear utilitario JSON", chatId: "chat-1" });
+  const a2 = await mgr.spawn({ role: "researcher", goal: "Revisar API de GitHub", chatId: "chat-1" });
   assert.equal(a1.status, "running");
-  assert.throws(() => mgr.spawn({ role: "reviewer", goal: "Tercero" }), (e) => e instanceof SubagentError && e.code === "too_many_subagents");
+  await assert.rejects(() => mgr.spawn({ role: "reviewer", goal: "Tercero" }), (e) => e instanceof SubagentError && e.code === "too_many_subagents");
 
   const done1 = await mgr.waitFor(a1.id);
   const done2 = await mgr.waitFor(a2.id);
@@ -940,5 +940,140 @@ test("ConsoleOrchestrator enforces CLI allowlist, strips Linq secrets, manages t
     assert.ok(snap.consoles);
   } finally {
     server.close();
+  }
+});
+
+test("Bidirectional Heartbeat wakes immediately when codex sub-agent finishes (and falls back to result-file polling)", async () => {
+  const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const path = await import("node:path");
+  const { PocketMcpHub } = await import("../src/pocket_hub.mjs");
+  const { HeartbeatScheduler } = await import("../src/heartbeat.mjs");
+  const { SubagentManager, parseSubagentSpec } = await import("../src/subagents.mjs");
+  const { ConsoleOrchestrator } = await import("../src/consoles.mjs");
+  const { McpDevice } = await import("../src/mcp.mjs");
+
+  // Repo name "openai/codex" must NOT trigger cliAgent=codex, whereas "sub agente de codex" MUST
+  assert.equal(parseSubagentSpec("Lanza un sub agente researcher para revisar openai/codex").cliAgent, null);
+  assert.equal(parseSubagentSpec("Ejecuta un sub agente de codex para que haga un script sencillo y avisame cuando termine").cliAgent, "codex");
+
+  const dir = mkdtempSync(path.join(tmpdir(), "isypocket-wake-"));
+  try {
+    const spawned = [];
+    const fakeExec = async (bin, args, opts) => {
+      spawned.push({ bin, args, env: opts?.env });
+      return { stdout: "", stderr: "" };
+    };
+    const fakeWhich = (name) => (["tmux", "codex", "claude"].includes(name) ? `/usr/bin/${name}` : null);
+
+    const hub = new PocketMcpHub({ loadExternalConfig: false });
+    const sender = new RecordingSender();
+    const hb = new HeartbeatScheduler({
+      pocketHub: hub,
+      persist: false,
+      onNotify: async (w, text) => sender.send(w.chatId || "chat-1", text),
+    });
+    const consoles = new ConsoleOrchestrator({
+      defaultCwd: dir,
+      wakeDir: dir,
+      wakeUrl: "http://127.0.0.1:0/api/heartbeat/wake",
+      heartbeat: hb,
+      execImpl: fakeExec,
+      whichImpl: fakeWhich,
+    });
+    const sub = new SubagentManager({ pocketHub: hub, consoles, onComplete: async (r, t) => sender.send(r.chatId || "chat-1", t) });
+    hub.attachRuntime({ heartbeat: hb, subagents: sub, consoles });
+
+    const dev = new McpDevice({ id: "dev-1", owner: "user-1", pocketHub: hub });
+    const service = new TaskService({
+      identities: new Map([[OWNER, { userId: "user-1", deviceId: "dev-1" }]]),
+      devices: new Map([["dev-1", dev]]),
+      planner: new MockPlanner(),
+      sender,
+      autoApproveReads: true,
+    });
+
+    const appToken = randomBytes(16).toString("hex");
+    const server = createPocketServer({ service, webhookSecret: SECRET, appToken, ownerId: "user-1", now: () => T0 });
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    try {
+      // 1) User asks for a codex sub-agent -> approves -> spawns console worker + HBW-1 watch
+      const req = await service.handleInbound(parseInbound(inbound("Ejecuta un sub agente de codex para que haga un script sencillo y avisame cuando termine", { eventId: "w-1" })));
+      assert.equal(req.outcome, "awaiting_approval");
+      const approved = await service.decide({ taskId: req.taskId, approvalId: req.approvalId, userId: "user-1", approve: true });
+      assert.equal(approved.status, STATUS.completed);
+      assert.match(approved.evidence.summary, /codex.*CON-1.*HBW-1/);
+      assert.equal(spawned.length, 1);
+      const { ISYPOCKET_WATCH_ID: watchId, ISYPOCKET_WAKE_TOKEN: wakeToken, ISYPOCKET_WORKER_AGENT: workerAgent } = spawned[0].env;
+      assert.equal(workerAgent, "codex");
+      assert.equal(watchId, "HBW-1");
+
+      // 2) Bad wake token is rejected with 401
+      const badWake = await fetch(`${base}/api/heartbeat/wake`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ watchId, wakeToken: "wrong", ok: true, summary: "fake" }),
+      });
+      assert.equal(badWake.status, 401);
+
+      // 3) Codex finishes and wakes Heartbeat directly via POST /api/heartbeat/wake!
+      const okWake = await fetch(`${base}/api/heartbeat/wake`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ watchId, wakeToken, ok: true, exitCode: 0, summary: "Creé hola.py y al ejecutarlo imprimió: Hola desde Codex!" }),
+      });
+      assert.equal(okWake.status, 200);
+      const wakeBody = await okWake.json();
+      assert.equal(wakeBody.woken, true);
+      assert.equal(wakeBody.wokeBy, "worker_wake");
+
+      // Subagent & Console records updated + proactive iMessage sent with REAL result!
+      const subRec = await sub.waitFor("SUB-1");
+      assert.equal(subRec.status, "completed");
+      assert.match(subRec.summary, /Hola desde Codex/);
+      assert.match(sender.sent.at(-1).text, /\[codex CON-1\] Listo: Creé hola\.py.*Hola desde Codex.*Recibo HB-/);
+
+      // 4) Second watch settles via result-file polling fallback even without HTTP wake
+      const c2 = await consoles.spawnTask({ agent: "claude", prompt: "Analiza README", chatId: "chat-1" });
+      writeFileSync(c2.resultFile, JSON.stringify({ ok: true, exitCode: 0, summary: "README auditado sin errores" }));
+      const polled = await hb.tick();
+      assert.equal(polled.length, 1);
+      assert.equal(polled[0].wokeBy, "result_file");
+      assert.match(sender.sent.at(-1).text, /README auditado sin errores/);
+    } finally {
+      server.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("AutonomousSandboxAgent breaks duplicate loops and synthesizes concrete last result instead of exec -> exec -> exec", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const path = await import("node:path");
+  const { SandboxWorkspace } = await import("../src/sandbox.mjs");
+  const { AutonomousSandboxAgent } = await import("../src/agent.mjs");
+
+  const dir = mkdtempSync(path.join(tmpdir(), "isypocket-loop-"));
+  try {
+    let calls = 0;
+    const agent = new AutonomousSandboxAgent({
+      workspace: new SandboxWorkspace({ root: dir }),
+      maxSteps: 6,
+      stepRunner: async () => {
+        calls += 1;
+        // Stubborn model repeats the exact same exec forever
+        return { tool: "exec", cmd: "echo RESULTADO_REAL_42" };
+      },
+    });
+    const res = await agent.run("Corre echo");
+    assert.equal(res.ok, true);
+    assert.ok(calls < 6, "loop breaker should stop before burning all 6 steps");
+    assert.match(res.evidence.summary, /RESULTADO_REAL_42/);
+    assert.ok(!res.evidence.summary.includes("exec → exec"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

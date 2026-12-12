@@ -1,6 +1,7 @@
 // HeartbeatScheduler: background tick engine for scheduled reminders, recurring
 // read-only PocketMCP Hub checks, and proactive Linq iMessage notifications.
 // Zero dependencies, JSON-persisted, unref'd timer, verifiable HB-* receipts.
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -99,13 +100,15 @@ export class HeartbeatScheduler {
     jobsFile = DEFAULT_JOBS_FILE,
     pocketHub = null,
     onNotify = null, // async (job, text) => void
-    tickMs = 10_000,
+    tickMs = 3_000,
     minIntervalMs = 15_000,
     now = () => Date.now(),
     persist = true,
   } = {}) {
     Object.assign(this, { jobsFile, pocketHub, onNotify, tickMs, minIntervalMs, now, persist });
     this.jobs = [];
+    this.watches = new Map(); // watchId -> bidirectional watch record
+    this.watchSeq = 0;
     this.recentRuns = [];
     this.timer = null;
     this.totalTicks = 0;
@@ -249,7 +252,110 @@ export class HeartbeatScheduler {
     }));
   }
 
-  /** Run all due jobs now. Safe to call manually in tests or on timer ticks. */
+  /**
+   * Bidirectional Heartbeat: register a watch on a running agent/console.
+   * Heartbeat polls it on each tick AND lets the worker wake Heartbeat immediately
+   * via wake({ watchId, wakeToken, ... }) as soon as it finishes.
+   */
+  registerWatch({
+    label,
+    agent = "worker",
+    consoleId = null,
+    subagentId = null,
+    resultFile = null,
+    chatId = null,
+    ownerId = "demo-user",
+    timeoutMs = 10 * 60_000,
+    onPoll = null,     // optional async (watch) => { done, ok, summary, output, exitCode } | null
+    onComplete = null, // optional async (watch, result) => void
+  }) {
+    this.watchSeq += 1;
+    const watchId = `HBW-${this.watchSeq}`;
+    const wakeToken = randomBytes(16).toString("hex");
+    const createdAt = this.now();
+    const watch = {
+      id: watchId,
+      wakeToken,
+      label: clip(label || `${agent} task`, 140),
+      agent,
+      consoleId,
+      subagentId,
+      resultFile,
+      chatId,
+      ownerId,
+      status: "watching", // watching | completed | failed | timed_out
+      createdAt,
+      expiresAt: createdAt + timeoutMs,
+      finishedAt: null,
+      wokeBy: null, // "worker_wake" | "result_file" | "poll" | "timeout"
+      receiptCode: null,
+      summary: null,
+      exitCode: null,
+      polls: 0,
+      onPoll,
+      onComplete,
+    };
+    this.watches.set(watchId, watch);
+    return { watchId, wakeToken };
+  }
+
+  async #settleWatch(watch, { ok = true, summary = "", output = "", exitCode = 0, wokeBy = "poll" }) {
+    if (watch.status !== "watching") return null;
+    const t = this.now();
+    this.counter += 1;
+    const receiptCode = `HB-${this.counter}`;
+    const cleanSummary = clip(summary || output || (ok ? `${watch.agent} terminó.` : `${watch.agent} terminó con error (rc=${exitCode}).`), 340);
+
+    watch.status = wokeBy === "timeout" ? "timed_out" : ok ? "completed" : "failed";
+    watch.finishedAt = t;
+    watch.wokeBy = wokeBy;
+    watch.receiptCode = receiptCode;
+    watch.summary = cleanSummary;
+    watch.exitCode = exitCode;
+
+    const record = {
+      at: new Date(t).toISOString(),
+      jobId: watch.id,
+      title: `${watch.agent}: ${watch.label}`,
+      ok: watch.status === "completed",
+      receiptCode,
+      wokeBy,
+      summary: cleanSummary,
+    };
+    this.recentRuns.push(record);
+    if (this.recentRuns.length > 30) this.recentRuns.shift();
+
+    if (watch.onComplete) {
+      try {
+        await watch.onComplete(watch, { ok: watch.status === "completed", summary: cleanSummary, output, exitCode, receiptCode, wokeBy });
+      } catch {}
+    }
+    if (this.onNotify) {
+      const tag = watch.consoleId ? `${watch.agent} ${watch.consoleId}` : watch.subagentId ? `${watch.agent} ${watch.subagentId}` : watch.agent;
+      const statusWord = watch.status === "completed" ? "Listo" : watch.status === "timed_out" ? "Timeout" : "Error";
+      const msg = `[${tag}] ${statusWord}: ${cleanSummary}. Recibo ${receiptCode}.`;
+      try { await this.onNotify(watch, msg); } catch {}
+    }
+    return record;
+  }
+
+  /** Instant wakeup called by a finishing agent/console (authenticated with per-watch wakeToken). */
+  async wake({ watchId, wakeToken, ok = true, summary = "", output = "", exitCode = 0 }) {
+    const watch = this.watches.get(String(watchId ?? "").trim().toUpperCase());
+    if (!watch) throw new HeartbeatError("watch_not_found", `Watch ${watchId} not found`);
+    const a = Buffer.from(String(wakeToken ?? ""));
+    const b = Buffer.from(watch.wakeToken);
+    if (a.length !== b.length || !timingSafeEqual(a, b)) {
+      throw new HeartbeatError("bad_wake_token", "Invalid wake token");
+    }
+    if (watch.status !== "watching") {
+      return { alreadySettled: true, watchId: watch.id, status: watch.status, receiptCode: watch.receiptCode };
+    }
+    const rec = await this.#settleWatch(watch, { ok: Boolean(ok), summary, output, exitCode, wokeBy: "worker_wake" });
+    return { woken: true, ...rec };
+  }
+
+  /** Run all due jobs AND poll active bidirectional watches. */
   async tick() {
     if (this.runningTick) return [];
     this.runningTick = true;
@@ -259,6 +365,54 @@ export class HeartbeatScheduler {
       this.totalTicks += 1;
       this.lastTickAt = new Date(t).toISOString();
 
+      // 1) Poll active bidirectional watches (result file -> onPoll -> timeout)
+      for (const watch of this.watches.values()) {
+        if (watch.status !== "watching") continue;
+        watch.polls += 1;
+        if (watch.resultFile && existsSync(watch.resultFile)) {
+          try {
+            const payload = JSON.parse(readFileSync(watch.resultFile, "utf8"));
+            const rec = await this.#settleWatch(watch, {
+              ok: payload.ok !== false && (payload.exitCode ?? 0) === 0,
+              summary: payload.summary || payload.output || "",
+              output: payload.output || "",
+              exitCode: payload.exitCode ?? 0,
+              wokeBy: "result_file",
+            });
+            if (rec) fired.push(rec);
+            continue;
+          } catch {
+            // File may still be mid-write; retry next tick
+          }
+        }
+        if (watch.onPoll) {
+          try {
+            const polled = await watch.onPoll(watch);
+            if (polled?.done) {
+              const rec = await this.#settleWatch(watch, {
+                ok: polled.ok !== false,
+                summary: polled.summary || polled.output || "",
+                output: polled.output || "",
+                exitCode: polled.exitCode ?? 0,
+                wokeBy: "poll",
+              });
+              if (rec) fired.push(rec);
+              continue;
+            }
+          } catch {}
+        }
+        if (t >= watch.expiresAt) {
+          const rec = await this.#settleWatch(watch, {
+            ok: false,
+            summary: `${watch.agent} superó el tiempo máximo de espera.`,
+            exitCode: 124,
+            wokeBy: "timeout",
+          });
+          if (rec) fired.push(rec);
+        }
+      }
+
+      // 2) Run scheduled one-shot & recurring jobs
       for (const job of this.jobs) {
         if (job.status !== "active") continue;
         if (!job.nextRunAt || t < job.nextRunAt) continue;
@@ -323,14 +477,30 @@ export class HeartbeatScheduler {
   }
 
   status() {
+    const watchList = [...this.watches.values()].slice(-20).reverse().map((w) => ({
+      id: w.id,
+      agent: w.agent,
+      label: w.label,
+      consoleId: w.consoleId,
+      subagentId: w.subagentId,
+      status: w.status,
+      wokeBy: w.wokeBy,
+      polls: w.polls,
+      receiptCode: w.receiptCode,
+      summary: w.summary,
+      createdAt: new Date(w.createdAt).toISOString(),
+      finishedAt: w.finishedAt ? new Date(w.finishedAt).toISOString() : null,
+    }));
     return {
       running: Boolean(this.timer),
       tickMs: this.tickMs,
       totalTicks: this.totalTicks,
       lastTickAt: this.lastTickAt,
       activeCount: this.jobs.filter((j) => j.status === "active").length,
+      activeWatchCount: [...this.watches.values()].filter((w) => w.status === "watching").length,
       totalJobs: this.jobs.length,
       jobs: this.list({ includeCompleted: true }).slice(-20).reverse(),
+      watches: watchList,
       recentRuns: this.recentRuns.slice(-10).reverse(),
     };
   }

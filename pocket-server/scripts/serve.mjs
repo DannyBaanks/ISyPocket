@@ -153,22 +153,25 @@ if (pocketHub) {
     jobsFile: env.POCKET_JOBS_FILE || DEFAULT_JOBS_FILE,
     pocketHub,
     onNotify: pushToUser,
-    tickMs: Number(env.POCKET_HEARTBEAT_MS ?? 10_000),
-  });
-  subagents = new SubagentManager({
-    workspace: sandboxWorkspace,
-    pocketHub,
-    agentOptions: llmAgentOptions,
-    onComplete: pushToUser,
+    tickMs: Number(env.POCKET_HEARTBEAT_MS ?? 3_000),
   });
   consoles = new ConsoleOrchestrator({
     defaultCwd: sandboxWorkspace?.root ?? DEFAULT_SANDBOX_ROOT,
+    wakeUrl: `http://127.0.0.1:${port}/api/heartbeat/wake`,
+    heartbeat,
     isymcpDelegate: wantsIsyMcpConsoles
       ? async (payload) => {
           const r = await isyMcpClient.callTuiAction(payload);
           return r.parsed ?? { text: r.text };
         }
       : null,
+  });
+  subagents = new SubagentManager({
+    workspace: sandboxWorkspace,
+    pocketHub,
+    consoles,
+    agentOptions: llmAgentOptions,
+    onComplete: pushToUser,
   });
   pocketHub.attachRuntime({ heartbeat, subagents, consoles });
   heartbeat.start();
