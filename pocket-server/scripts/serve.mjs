@@ -24,6 +24,9 @@ import { RecordingSender, LinqSender } from "../src/linq.mjs";
 import { MockPlanner, NebiusPlanner } from "../src/planner.mjs";
 import { SimulatedDevice } from "../src/device.mjs";
 import { McpDevice, IsyMcpHubClient, GitHubRestClient, defaultMcpSocket } from "../src/mcp.mjs";
+import { RsaApprovalVault, DEFAULT_VAULT_FILE } from "../src/vault.mjs";
+import { SandboxWorkspace, DEFAULT_SANDBOX_ROOT } from "../src/sandbox.mjs";
+import { AutonomousSandboxAgent } from "../src/agent.mjs";
 import { TaskService } from "../src/tasks.mjs";
 import { createPocketServer } from "../src/server.mjs";
 import { loadLocalEnv } from "../src/env.mjs";
@@ -62,21 +65,40 @@ const planner = wantsNebius
       })
     : new MockPlanner();
 
-const wantsMcp = env.POCKET_MCP === "1";
-const wantsGitHubRest = Boolean(env.GITHUB_TOKEN);
-const autoApproveReads = env.POCKET_AUTO_APPROVE_READS === "1";
+const mockOnly = env.POCKET_MOCK_ONLY === "1";
+const wantsMcp = !mockOnly && env.POCKET_MCP === "1";
+const wantsGitHubRest = !mockOnly && Boolean(env.GITHUB_TOKEN);
+const wantsSandbox = !mockOnly && env.POCKET_SANDBOX !== "0" && (wantsLinq || wantsMcp || wantsGitHubRest || wantsNebius || wantsNvidiaFixture);
+const autoApproveReads = !mockOnly && env.POCKET_AUTO_APPROVE_READS === "1";
+
+const vault = mockOnly ? null : new RsaApprovalVault({
+  vaultFile: env.POCKET_VAULT_FILE || DEFAULT_VAULT_FILE,
+  yoloTtlMs: Number(env.POCKET_YOLO_MINUTES ?? 15) * 60_000,
+});
+
+const sandboxAgent = wantsSandbox
+  ? new AutonomousSandboxAgent({
+      workspace: new SandboxWorkspace({ root: env.POCKET_SANDBOX_ROOT || DEFAULT_SANDBOX_ROOT }),
+      apiKey: wantsNebius ? env.NEBIUS_API_KEY : wantsNvidiaFixture ? env.NVIDIA_API_KEY : null,
+      model: wantsNebius ? env.NEBIUS_MODEL : wantsNvidiaFixture ? nvidiaModel : null,
+      baseUrl: wantsNebius ? "https://api.tokenfactory.nebius.com/v1" : "https://integrate.api.nvidia.com/v1",
+      extraBody: wantsNvidiaFixture ? { chat_template_kwargs: { enable_thinking: false } } : null,
+      providerName: wantsNebius ? "nebius" : wantsNvidiaFixture ? "nvidia-nim-fixture" : "mock",
+    })
+  : null;
 
 const simulated = new SimulatedDevice({ id: "demo-iphone", owner: "demo-user" });
 simulated.name = "iPhone de Daniel";
 simulated.model = "Simulado";
 
-const device = (wantsMcp || wantsGitHubRest)
+const device = (wantsMcp || wantsGitHubRest || sandboxAgent)
   ? new McpDevice({
       id: "demo-iphone",
       owner: "demo-user",
       client: wantsMcp ? new IsyMcpHubClient({ socketPath: defaultMcpSocket(env) }) : null,
       githubClient: wantsGitHubRest ? new GitHubRestClient({ token: env.GITHUB_TOKEN }) : null,
       defaultGitHubRepo: env.POCKET_GITHUB_REPO ?? "",
+      sandboxAgent,
       fallback: simulated,
     })
   : simulated;
@@ -86,6 +108,7 @@ const service = new TaskService({
   devices: new Map([["demo-iphone", device]]),
   planner,
   sender,
+  vault,
   autoApproveReads,
 });
 const server = createPocketServer({ service, webhookSecret, appToken, ownerId: "demo-user", profile: { ownerName: "Daniel" } });
@@ -99,10 +122,13 @@ server.listen(port, host, () => {
   const connectorParts = [];
   if (wantsMcp) connectorParts.push("ISyMCP");
   if (wantsGitHubRest) connectorParts.push("GitHub REST");
+  if (sandboxAgent) connectorParts.push("Sandbox Agent");
   const executorLabel = connectorParts.length
     ? `${connectorParts.join(" + ")} (real${autoApproveReads ? ", reads auto" : ""})`
     : "iPhone simulated";
-  console.log(`ISyPocket server on http://${host}:${port} · messaging: ${messagingLabel} · planner: ${plannerLabel} · executor: ${executorLabel}`);
+  const vaultSt = vault?.status();
+  const vaultLabel = vaultSt ? (vaultSt.configured ? `RSA-2048 (${vaultSt.expired ? "EXPIRED" : `${vaultSt.daysRemaining}d left`})` : "RSA-2048 (sin frase)") : "off";
+  console.log(`ISyPocket server on http://${host}:${port} · messaging: ${messagingLabel} · planner: ${plannerLabel} · executor: ${executorLabel} · vault: ${vaultLabel}`);
   if (loaded.length) console.log(`Loaded from .linq.env: ${loaded.join(", ")}`);
   if (!env.POCKET_APP_TOKEN) console.log(`App token for this run: ${appToken}`);
   if (host !== "127.0.0.1") console.log("Warning: listening beyond localhost.");

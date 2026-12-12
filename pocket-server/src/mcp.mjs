@@ -295,11 +295,11 @@ export function formatGitHubIssueCreated(parsed, repo, fallbackTitle) {
  * with optional fallback for simulated/iPhone actions.
  */
 export class McpDevice {
-  constructor({ id = "isymcp-hub", owner = "owner", client = null, githubClient = null, defaultGitHubRepo = "", fallback = null, online = true } = {}) {
-    Object.assign(this, { id, owner, client, githubClient, defaultGitHubRepo, fallback, online, executed: [] });
+  constructor({ id = "isymcp-hub", owner = "owner", client = null, githubClient = null, defaultGitHubRepo = "", sandboxAgent = null, fallback = null, online = true } = {}) {
+    Object.assign(this, { id, owner, client, githubClient, defaultGitHubRepo, sandboxAgent, fallback, online, executed: [] });
     this.kind = "mcp";
-    this.name = client ? "ISyMCP Hub" : "Conectores ISyPocket";
-    this.model = client && githubClient ? "ISyMCP + GitHub" : client ? "ISyMCP Allowlist" : "GitHub REST";
+    this.name = client ? "ISyMCP Hub" : sandboxAgent ? "ISyPocket Sandbox" : "Conectores ISyPocket";
+    this.model = client && sandboxAgent ? "ISyMCP + Sandbox" : client ? "ISyMCP Allowlist" : sandboxAgent ? "Sandbox Agent" : "GitHub REST";
     this.counter = 7100;
   }
 
@@ -313,6 +313,16 @@ export class McpDevice {
     if (!this.online) throw new DeviceOfflineError("Conectores desconectados");
     const kind = task?.action?.kind;
     const detail = String(task?.action?.detail ?? "").trim();
+
+    // Autonomous coding/workspace agent inside isolated SandboxWorkspace
+    if (kind === "agent_task") {
+      if (!this.sandboxAgent) {
+        return { ok: false, reason: "El agente de sandbox no está habilitado." };
+      }
+      const res = await this.sandboxAgent.run(task?.request || detail);
+      if (res?.ok) this.executed.push(task.id);
+      return res;
+    }
 
     // GitHub actions (work via ISyMCP Hub OR direct GITHUB_TOKEN)
     if (kind === "github_repos" || kind === "github_issues" || kind === "github_create_issue") {

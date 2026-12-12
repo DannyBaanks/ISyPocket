@@ -31,6 +31,7 @@ public enum PocketActionKind: String, Codable, CaseIterable, Sendable {
     case githubRepos = "github_repos"
     case githubIssues = "github_issues"
     case githubCreateIssue = "github_create_issue"
+    case agentTask = "agent_task"
 
     public var title: String {
         switch self {
@@ -43,6 +44,7 @@ public enum PocketActionKind: String, Codable, CaseIterable, Sendable {
         case .githubRepos: return "Ver tus repos de GitHub"
         case .githubIssues: return "Ver issues de GitHub"
         case .githubCreateIssue: return "Crear un issue en GitHub"
+        case .agentTask: return "Ejecutar agente autónomo en sandbox"
         }
     }
 
@@ -67,6 +69,8 @@ public enum PocketActionKind: String, Codable, CaseIterable, Sendable {
             return ["Solo lee issues abiertos del repositorio", "No cierra ni edita issues"]
         case .githubCreateIssue:
             return ["Solo crea un issue con tu aprobación", "No hace push, merge ni borra nada"]
+        case .agentTask:
+            return ["Corre aislado dentro del workspace del sandbox", "No recibe tus API keys ni puede usar sudo"]
         }
     }
 
@@ -81,6 +85,7 @@ public enum PocketActionKind: String, Codable, CaseIterable, Sendable {
         case .githubRepos: return "chevron.left.forwardslash.chevron.right"
         case .githubIssues: return "exclamationmark.circle"
         case .githubCreateIssue: return "plus.circle"
+        case .agentTask: return "terminal"
         }
     }
 }

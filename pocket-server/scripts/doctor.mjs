@@ -6,6 +6,8 @@ import net from "node:net";
 import { loadLocalEnv, LOCAL_ENV } from "../src/env.mjs";
 import { LINQ_API_BASE } from "../src/linq.mjs";
 import { defaultMcpSocket } from "../src/mcp.mjs";
+import { RsaApprovalVault, DEFAULT_VAULT_FILE } from "../src/vault.mjs";
+import { DEFAULT_SANDBOX_ROOT } from "../src/sandbox.mjs";
 
 const loaded = loadLocalEnv();
 const env = process.env;
@@ -113,5 +115,20 @@ if (env.GITHUB_TOKEN) {
 } else {
   row("WARN", "GitHub", "sin GITHUB_TOKEN ni ISyMCP Hub -> opcional en npm run setup");
 }
+
+if (existsSync(DEFAULT_VAULT_FILE)) {
+  const vault = new RsaApprovalVault({ vaultFile: DEFAULT_VAULT_FILE });
+  const vst = vault.status();
+  row(
+    vst.configured && !vst.expired ? "OK" : "WARN",
+    "Bóveda RSA-2048",
+    vst.configured
+      ? (vst.expired ? `frase VENCIDA (rotación ${vst.rotateDays}d) -> npm run setup` : `activa · ${vst.daysRemaining}d restantes · fp ${vst.rsaKeyFingerprint}`)
+      : `llaves listas (fp ${vst.rsaKeyFingerprint}) · falta frase -> npm run setup`,
+  );
+} else {
+  row("WARN", "Bóveda RSA-2048", "sin configurar todavía -> npm run setup");
+}
+row("OK", "Sandbox workspace", env.POCKET_SANDBOX_ROOT || DEFAULT_SANDBOX_ROOT);
 
 console.log("");

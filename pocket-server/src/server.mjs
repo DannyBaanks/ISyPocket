@@ -25,8 +25,23 @@ function readBody(req) {
   });
 }
 
-function send(res, status, body) {
-  res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
+function corsHeaders(req) {
+  const origin = req.headers.origin;
+  if (!origin) return {};
+  const allowed = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)
+    || /^https:\/\/([a-z0-9-]+\.)?shelled\.ai$/.test(origin)
+    || (process.env.POCKET_CORS_ORIGIN && origin === process.env.POCKET_CORS_ORIGIN);
+  if (!allowed) return {};
+  return {
+    "access-control-allow-origin": origin,
+    "access-control-allow-headers": "authorization, content-type",
+    "access-control-allow-methods": "GET, POST, OPTIONS",
+    "vary": "Origin",
+  };
+}
+
+function send(res, status, body, extraHeaders = {}) {
+  res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store", ...extraHeaders });
   res.end(JSON.stringify(body));
 }
 
@@ -39,8 +54,13 @@ function sameToken(given, expected) {
 export function createPocketServer({ service, webhookSecret, appToken, ownerId, profile = {}, now = () => Date.now() }) {
   if (!appToken || appToken.length < 16) throw new Error("appToken must be at least 16 chars");
   return createServer(async (req, res) => {
+    const cors = corsHeaders(req);
     try {
       const url = new URL(req.url, "http://localhost");
+      if (req.method === "OPTIONS" && url.pathname.startsWith("/api/")) {
+        res.writeHead(204, cors);
+        return res.end();
+      }
       if (req.method === "POST" && url.pathname === "/webhooks/linq") {
         const raw = await readBody(req);
         try {
@@ -59,47 +79,65 @@ export function createPocketServer({ service, webhookSecret, appToken, ownerId, 
 
       if (url.pathname.startsWith("/api/")) {
         const auth = req.headers.authorization?.replace(/^Bearer /, "");
-        if (!sameToken(auth, appToken)) return send(res, 401, { error: "unauthorized" });
+        if (!sameToken(auth, appToken)) return send(res, 401, { error: "unauthorized" }, cors);
 
         if (req.method === "GET" && url.pathname === "/api/tasks") {
-          return send(res, 200, { tasks: service.snapshot(ownerId), demo: true });
+          return send(res, 200, { tasks: service.snapshot(ownerId), demo: true }, cors);
         }
         if (req.method === "GET" && url.pathname === "/api/snapshot") {
-          return send(res, 200, appSnapshot(service, { userId: ownerId, ...profile }));
+          return send(res, 200, appSnapshot(service, { userId: ownerId, ...profile }), cors);
+        }
+        if (req.method === "GET" && url.pathname === "/api/vault/status") {
+          return send(res, 200, { vault: service.vault ? service.vault.status() : { configured: false, disabled: true } }, cors);
+        }
+        if (req.method === "POST" && url.pathname === "/api/vault/configure") {
+          if (!service.vault) return send(res, 404, { error: "vault_disabled" }, cors);
+          let body;
+          try { body = JSON.parse((await readBody(req)).toString("utf8")); } catch { return send(res, 400, { error: "bad_json" }, cors); }
+          try {
+            const st = service.vault.configurePassphrase({ passphrase: body.passphrase, rotateDays: body.rotateDays });
+            return send(res, 200, { vault: st }, cors);
+          } catch (err) {
+            return send(res, 400, { error: err.code ?? "bad_passphrase", message: err.message }, cors);
+          }
+        }
+        if (req.method === "POST" && url.pathname === "/api/vault/lock") {
+          if (!service.vault) return send(res, 404, { error: "vault_disabled" }, cors);
+          return send(res, 200, { vault: service.vault.lockYolo() }, cors);
         }
         if (req.method === "POST" && url.pathname === "/api/requests") {
           let body;
-          try { body = JSON.parse((await readBody(req)).toString("utf8")); } catch { return send(res, 400, { error: "bad_json" }); }
-          if (typeof body.text !== "string") return send(res, 400, { error: "bad_request" });
+          try { body = JSON.parse((await readBody(req)).toString("utf8")); } catch { return send(res, 400, { error: "bad_json" }, cors); }
+          if (typeof body.text !== "string") return send(res, 400, { error: "bad_request" }, cors);
           try {
             const result = await service.submitFromApp({ userId: ownerId, text: body.text });
             const task = result.taskId ? service.view(service.tasks.get(result.taskId)) : null;
-            return send(res, 200, { outcome: result.outcome, task });
+            return send(res, 200, { outcome: result.outcome, task }, cors);
           } catch (err) {
-            if (err instanceof TaskError) return send(res, 400, { error: err.code });
+            if (err instanceof TaskError) return send(res, 400, { error: err.code }, cors);
             throw err;
           }
         }
         const m = url.pathname.match(/^\/api\/tasks\/([0-9a-f-]{36})\/decision$/);
         if (req.method === "POST" && m) {
           let body;
-          try { body = JSON.parse((await readBody(req)).toString("utf8")); } catch { return send(res, 400, { error: "bad_json" }); }
-          if (typeof body.approvalId !== "string" || typeof body.approve !== "boolean") return send(res, 400, { error: "bad_request" });
+          try { body = JSON.parse((await readBody(req)).toString("utf8")); } catch { return send(res, 400, { error: "bad_json" }, cors); }
+          if (typeof body.approvalId !== "string" || typeof body.approve !== "boolean") return send(res, 400, { error: "bad_request" }, cors);
           try {
             const task = await service.decide({ taskId: m[1], approvalId: body.approvalId, userId: ownerId, approve: body.approve });
-            return send(res, 200, { task });
+            return send(res, 200, { task }, cors);
           } catch (err) {
-            if (err instanceof TaskError) return send(res, err.code === "not_found" ? 404 : 409, { error: err.code });
+            if (err instanceof TaskError) return send(res, err.code === "not_found" ? 404 : 409, { error: err.code }, cors);
             throw err;
           }
         }
         if (req.method === "POST" && url.pathname === "/api/devices/retry") {
-          return send(res, 200, { tasks: await service.retryQueued() });
+          return send(res, 200, { tasks: await service.retryQueued() }, cors);
         }
       }
-      return send(res, 404, { error: "not_found" });
+      return send(res, 404, { error: "not_found" }, cors);
     } catch (err) {
-      return send(res, err.status ?? 500, { error: err.status ? "too_large" : "internal" });
+      return send(res, err.status ?? 500, { error: err.status ? "too_large" : "internal" }, cors);
     }
   });
 }

@@ -415,3 +415,135 @@ test("GitHub connector enforces endpoint allowlist, works with portable GITHUB_T
   assert.equal(done.evidence.simulated, false);
   assert.match(done.evidence.summary, /Issue #42 creado en danny\/ISyPocket/);
 });
+
+// --- RSA-2048 Vault, rotation, YOLO unlock & Sandbox Autonomous Agent -------
+
+test("RsaApprovalVault verifies RSA-OAEP envelopes, blocks replay, enforces rotation expiry and 3-strike lockout", async () => {
+  const { RsaApprovalVault } = await import("../src/vault.mjs");
+  let clock = T0;
+  const vault = new RsaApprovalVault({ now: () => clock });
+  const st = vault.configurePassphrase({ passphrase: "mi frase secreta 2026", rotateDays: 7 });
+  assert.equal(st.configured, true);
+  assert.equal(st.daysRemaining, 7);
+
+  const env = vault.sealPassphrase({ passphrase: "mi frase secreta 2026", purpose: "approve", taskId: "t1", approvalId: "a1" });
+  assert.equal(vault.verifyEnvelope(env, { expectedPurpose: "approve", expectedTaskId: "t1", expectedApprovalId: "a1" }).ok, true);
+  // Anti-replay
+  assert.equal(vault.verifyEnvelope(env, { expectedPurpose: "approve", expectedTaskId: "t1", expectedApprovalId: "a1" }).code, "replay");
+
+  // 3 wrong attempts -> temporary lockout
+  for (let i = 0; i < 2; i++) {
+    const bad = vault.sealPassphrase({ passphrase: "incorrecta", purpose: "approve" });
+    assert.equal(vault.verifyEnvelope(bad, { expectedPurpose: "approve" }).code, "wrong_passphrase");
+  }
+  const strike3 = vault.sealPassphrase({ passphrase: "incorrecta", purpose: "approve" });
+  assert.equal(vault.verifyEnvelope(strike3, { expectedPurpose: "approve" }).code, "locked");
+
+  // After lockout clears, expiry after 7 days blocks until rotated
+  clock += 8 * 24 * 60 * 60 * 1000;
+  const expiredEnv = vault.sealPassphrase({ passphrase: "mi frase secreta 2026", purpose: "approve" });
+  assert.equal(vault.verifyEnvelope(expiredEnv, { expectedPurpose: "approve" }).code, "passphrase_expired");
+});
+
+test("SandboxWorkspace blocks path escape, dangerous commands, strips secret env vars, and runs real code", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const path = await import("node:path");
+  const { SandboxWorkspace, SandboxError, cleanSandboxEnv } = await import("../src/sandbox.mjs");
+
+  const dir = mkdtempSync(path.join(tmpdir(), "isypocket-sbx-"));
+  try {
+    const sbx = new SandboxWorkspace({ root: dir });
+    assert.throws(() => sbx.resolveSafe("../../etc/passwd"), (e) => e instanceof SandboxError && e.code === "path_escape");
+    assert.throws(() => sbx.exec("sudo ls"), (e) => e instanceof SandboxError && e.code === "blocked_cmd");
+    assert.throws(() => sbx.exec("rm -rf /"), (e) => e instanceof SandboxError && e.code === "blocked_cmd");
+
+    const cleaned = cleanSandboxEnv({ PATH: "/usr/bin", LINQ_API_KEY: "secret", NEBIUS_API_KEY: "secret", GITHUB_TOKEN: "secret" });
+    assert.equal(cleaned.LINQ_API_KEY, undefined);
+    assert.equal(cleaned.NEBIUS_API_KEY, undefined);
+    assert.equal(cleaned.GITHUB_TOKEN, undefined);
+    assert.equal(cleaned.ISYPOCKET_SANDBOX, "1");
+
+    sbx.write("hello.mjs", 'console.log("ok-sbx:" + (process.env.LINQ_API_KEY ?? "none"));\n');
+    const out = await sbx.exec("node hello.mjs");
+    assert.equal(out.ok, true);
+    assert.equal(out.stdout, "ok-sbx:none");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("RSA passphrase approves sandbox agent task via iMessage, recommends deleting message, never leaks phrase, and unlocks/locks YOLO", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const path = await import("node:path");
+  const { RsaApprovalVault } = await import("../src/vault.mjs");
+  const { SandboxWorkspace } = await import("../src/sandbox.mjs");
+  const { AutonomousSandboxAgent } = await import("../src/agent.mjs");
+  const { McpDevice } = await import("../src/mcp.mjs");
+
+  const dir = mkdtempSync(path.join(tmpdir(), "isypocket-agent-"));
+  let clock = T0;
+  try {
+    const vault = new RsaApprovalVault({ now: () => clock });
+    const PHRASE = "palabramagica-99";
+    vault.configurePassphrase({ passphrase: PHRASE, rotateDays: 7 });
+
+    let turn = 0;
+    const agent = new AutonomousSandboxAgent({
+      workspace: new SandboxWorkspace({ root: dir }),
+      stepRunner: async () => {
+        turn += 1;
+        if (turn === 1) return { tool: "write", path: "sum.mjs", content: "console.log(21 + 21);\n" };
+        if (turn === 2) return { tool: "exec", cmd: "node sum.mjs" };
+        return { tool: "done", summary: "Creé y ejecuté sum.mjs en el sandbox: resultado 42." };
+      },
+    });
+    const dev = new McpDevice({ id: "dev-1", owner: "user-1", sandboxAgent: agent });
+    const sender = new RecordingSender();
+    const service = new TaskService({
+      identities: new Map([[OWNER, { userId: "user-1", deviceId: "dev-1" }]]),
+      devices: new Map([["dev-1", dev]]),
+      planner: new MockPlanner(),
+      sender,
+      vault,
+      now: () => clock,
+    });
+
+    // 1) Request sandbox script -> awaits RSA passphrase
+    const r1 = await service.handleInbound(parseInbound(inbound("Crea un script que sume 21 + 21", { eventId: "a1" })));
+    assert.equal(r1.outcome, "awaiting_approval");
+    assert.match(sender.sent.at(-1).text, /frase secreta/i);
+
+    // 2) Send passphrase -> RSA verifies, runs agent in sandbox, confirms + tells user to delete message
+    const r2 = await service.handleInbound(parseInbound(inbound(PHRASE, { eventId: "a2" })));
+    assert.equal(r2.outcome, STATUS.completed);
+    assert.equal(r2.rsaVerified, true);
+    assert.match(sender.sent.at(-1).text, /Clave verificada \(RSA\)/);
+    assert.match(sender.sent.at(-1).text, /borra de este chat/i);
+    assert.match(sender.sent.at(-1).text, /Recibo SBX-/);
+
+    // 3) Passphrase NEVER leaks into audit log or task snapshot
+    assert.ok(!JSON.stringify(service.log).includes(PHRASE));
+    assert.ok(!JSON.stringify(service.snapshot("user-1")).includes(PHRASE));
+
+    // 4) Unlock YOLO mode with RSA passphrase, run task without prompt, then lock
+    const u1 = await service.handleInbound(parseInbound(inbound("Activa modo yolo", { eventId: "y1" })));
+    assert.equal(u1.outcome, "awaiting_yolo_passphrase");
+    const u2 = await service.handleInbound(parseInbound(inbound(PHRASE, { eventId: "y2" })));
+    assert.equal(u2.outcome, "yolo_unlocked");
+    assert.equal(vault.isYoloActive(), true);
+    assert.match(sender.sent.at(-1).text, /borra de este chat/i);
+
+    turn = 2; // next run returns done directly
+    const yTask = await service.handleInbound(parseInbound(inbound("Corre otro script en sandbox", { eventId: "y3" })));
+    assert.equal(yTask.outcome, STATUS.completed);
+    assert.equal(yTask.yoloApproved, true);
+
+    const lk = await service.handleInbound(parseInbound(inbound("bloquea", { eventId: "y4" })));
+    assert.equal(lk.outcome, "yolo_locked");
+    assert.equal(vault.isYoloActive(), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

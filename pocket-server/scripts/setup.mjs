@@ -6,6 +6,7 @@ import { stdin as input, stdout as output } from "node:process";
 import { existsSync } from "node:fs";
 import { loadLocalEnv, setLocalEnv, LOCAL_ENV } from "../src/env.mjs";
 import { defaultMcpSocket } from "../src/mcp.mjs";
+import { RsaApprovalVault, DEFAULT_VAULT_FILE } from "../src/vault.mjs";
 
 const loaded = loadLocalEnv();
 const rl = readline.createInterface({ input, output });
@@ -71,6 +72,17 @@ try {
   console.log("\n4) Puerto local del servidor");
   const port = await ask("   POCKET_PORT", process.env.POCKET_PORT, { defaultValue: "8787" });
   setLocalEnv("POCKET_PORT", port);
+
+  console.log("\n5) Bóveda RSA-2048 + Frase Secreta (autoriza escrituras y modo YOLO desde iMessage)");
+  const vault = new RsaApprovalVault({ vaultFile: DEFAULT_VAULT_FILE });
+  const vst = vault.status();
+  console.log(`   Estado actual: ${vst.configured ? (vst.expired ? "VENCIDA" : `activa (${vst.daysRemaining} días restantes, rotación cada ${vst.rotateDays}d)`) : "sin frase"} · RSA fp: ${vst.rsaKeyFingerprint}`);
+  const phrase = await ask("   Nueva frase secreta (>= 4 chars, Enter para conservar)", vst.configured ? "****" : "", { secret: true });
+  if (phrase && phrase !== "****") {
+    const days = await ask("   ¿Cada cuántos días quieres renovar tu frase secreta?", String(vst.rotateDays), { defaultValue: "7" });
+    const updated = vault.configurePassphrase({ passphrase: phrase, rotateDays: Number(days) || 7 });
+    console.log(`   OK: frase guardada solo como hash scrypt · rotación cada ${updated.rotateDays} días (vence ${updated.expiresAt.slice(0, 10)})`);
+  }
 
   console.log("\n================================================================");
   console.log("  Configuración guardada en .linq.env (modo 600, sin mostrar claves).");

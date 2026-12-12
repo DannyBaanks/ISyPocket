@@ -24,11 +24,12 @@ export class TaskError extends Error {
 }
 
 export class TaskService {
-  constructor({ identities, devices, planner, sender, now = () => Date.now(), approvalTtlMs = 5 * 60_000, rateLimit = { max: 5, windowMs: 60_000 }, maxEvents = 5000, autoApproveReads = false }) {
-    Object.assign(this, { identities, devices, planner, sender, now, approvalTtlMs, rateLimit, maxEvents, autoApproveReads });
+  constructor({ identities, devices, planner, sender, vault = null, now = () => Date.now(), approvalTtlMs = 5 * 60_000, rateLimit = { max: 5, windowMs: 60_000 }, maxEvents = 5000, autoApproveReads = false }) {
+    Object.assign(this, { identities, devices, planner, sender, vault, now, approvalTtlMs, rateLimit, maxEvents, autoApproveReads });
     this.tasks = new Map();
     this.seenEvents = new Map(); // eventId -> result
     this.recent = new Map(); // sender -> [timestamps]
+    this.pendingUnlocks = new Map(); // userId -> { id, expiresAt, chatId }
     this.log = []; // audit, no message text
   }
 
@@ -69,10 +70,113 @@ export class TaskService {
       this.audit("unlinked_sender", { eventId: msg.eventId });
       return { outcome: "unlinked" };
     }
+
+    // Emergency lock command bypasses rate limit so the owner can always lock YOLO immediately
+    if (this.vault && msg.channel !== "app") {
+      const lower = String(msg.text ?? "").trim().toLowerCase();
+      if (/^(bloquea|bloquear|lock|cerrar yolo|desactivar yolo|salir de yolo)$/.test(lower)) {
+        this.pendingUnlocks.delete(identity.userId);
+        this.vault.lockYolo();
+        this.audit("yolo_locked", { userId: identity.userId });
+        await this.#notify(msg.chatId, "Modo YOLO bloqueado. Las acciones sensibles volverán a pedir tu frase secreta.");
+        return { outcome: "yolo_locked" };
+      }
+    }
+
     if (!this.#allow(msg.sender)) {
       this.audit("rate_limited", { userId: identity.userId });
       await this.#notify(msg.chatId, "Vas muy rápido. Espera un minuto y vuelve a escribir.");
       return { outcome: "rate_limited" };
+    }
+
+    // --- Vault RSA + YOLO flow (never stores or logs passphrases) ---
+    if (this.vault && msg.channel !== "app") {
+      const lower = String(msg.text ?? "").trim().toLowerCase();
+
+      // 2) Pending YOLO unlock verification via RSA-OAEP envelope
+      const pendingUnlock = this.pendingUnlocks.get(identity.userId);
+      if (pendingUnlock) {
+        if (this.now() > pendingUnlock.expiresAt) {
+          this.pendingUnlocks.delete(identity.userId);
+        } else {
+          const envelope = this.vault.sealPassphrase({ passphrase: msg.text, purpose: "unlock_yolo", approvalId: pendingUnlock.id });
+          const check = this.vault.verifyEnvelope(envelope, { expectedPurpose: "unlock_yolo", expectedApprovalId: pendingUnlock.id });
+          if (check.ok) {
+            this.pendingUnlocks.delete(identity.userId);
+            this.audit("yolo_unlocked_rsa", { userId: identity.userId, fp: check.rsaFingerprint });
+            const rotWarn = check.needsRotationSoon ? " Aviso: tu frase vence pronto, renuévala en la consola o setup." : "";
+            const mins = Math.max(1, Math.round(this.vault.yoloTtlMs / 60_000));
+            await this.#notify(
+              msg.chatId,
+              `Clave verificada (RSA). Modo YOLO / Full Sandbox activo por ${mins} min (escribe "bloquea" para cerrarlo). Por seguridad, borra de este chat el mensaje con tu frase secreta.${rotWarn}`,
+            );
+            return { outcome: "yolo_unlocked", rsaVerified: true };
+          }
+          this.audit("vault_verify_failed", { userId: identity.userId, code: check.code });
+          if (check.code === "locked" || check.code === "passphrase_expired") this.pendingUnlocks.delete(identity.userId);
+          await this.#notify(msg.chatId, `${check.reason} (Por seguridad, borra el mensaje si escribiste tu clave.)`);
+          return { outcome: "vault_denied", code: check.code };
+        }
+      }
+
+      // 3) Request to unlock YOLO / Full Access mode
+      if (/(activa(r)?\s+(el\s+)?modo\s+yolo|modo\s+yolo|full\s*access|desbloquea(r)?\s+yolo)/.test(lower)) {
+        if (!this.vault.isConfigured()) {
+          await this.#notify(msg.chatId, "Primero configura tu frase secreta (y cada cuántos días rotarla) con npm run setup o en la Consola ISyPocket.");
+          return { outcome: "vault_not_configured" };
+        }
+        if (this.vault.isExpired()) {
+          await this.#notify(msg.chatId, `Tu frase secreta venció (rotación cada ${this.vault.rotateDays} días). Renuévala en la Consola o con npm run setup antes de activar modo YOLO.`);
+          return { outcome: "passphrase_expired" };
+        }
+        const unlockId = randomUUID();
+        this.pendingUnlocks.set(identity.userId, { id: unlockId, expiresAt: this.now() + this.approvalTtlMs, chatId: msg.chatId });
+        this.audit("yolo_challenge_issued", { userId: identity.userId });
+        const mins = Math.round(this.approvalTtlMs / 60_000);
+        await this.#notify(msg.chatId, `Para activar modo YOLO / Full Sandbox, responde con tu frase secreta en los próximos ${mins} min (se verificará cifrada por RSA-2048).`);
+        return { outcome: "awaiting_yolo_passphrase" };
+      }
+
+      // 4) If user has a pending approval task and vault is configured, check if message is their RSA passphrase
+      if (this.vault.isConfigured()) {
+        const pendingTask = [...this.tasks.values()]
+          .filter((t) => t.ownerId === identity.userId && t.status === STATUS.awaiting && t.approval && !t.approval.used && this.now() <= t.approval.expiresAt)
+          .sort((a, b) => b.createdAt - a.createdAt)[0];
+        if (pendingTask) {
+          const envelope = this.vault.sealPassphrase({
+            passphrase: msg.text,
+            purpose: "approve",
+            taskId: pendingTask.id,
+            approvalId: pendingTask.approval.id,
+          });
+          const check = this.vault.verifyEnvelope(envelope, {
+            expectedPurpose: "approve",
+            expectedTaskId: pendingTask.id,
+            expectedApprovalId: pendingTask.approval.id,
+          });
+          if (check.ok) {
+            pendingTask.approval.used = true;
+            this.audit("rsa_passphrase_approved", { taskId: pendingTask.id, fp: check.rsaFingerprint });
+            const rotWarn = check.needsRotationSoon ? " Aviso: tu frase vence pronto, renuévala." : "";
+            const done = await this.#run(pendingTask, {
+              prefix: "Clave verificada (RSA). ",
+              suffix: ` Por seguridad, borra de este chat el mensaje donde enviaste tu frase secreta.${rotWarn}`,
+            });
+            return { outcome: done.status, taskId: pendingTask.id, rsaVerified: true };
+          }
+          if (check.code === "passphrase_expired" || check.code === "locked") {
+            this.audit("vault_verify_failed", { taskId: pendingTask.id, code: check.code });
+            await this.#notify(msg.chatId, check.reason);
+            return { outcome: "vault_denied", code: check.code };
+          }
+          // If it looks like a short single-line passphrase attempt (no new clear command), report wrong passphrase without logging it
+          if (msg.text.trim().length <= 64 && !/^(qu[eé]|ver|revisa|busca|crea|abre|resume|lista)/i.test(msg.text.trim())) {
+            this.audit("vault_verify_failed", { taskId: pendingTask.id, code: check.code });
+            await this.#notify(msg.chatId, `${check.reason} (Por seguridad, borra el mensaje si escribiste tu clave.)`);
+            return { outcome: "vault_denied", code: check.code };
+          }
+        }
+      }
     }
 
     const device = this.devices.get(identity.deviceId);
@@ -117,6 +221,11 @@ export class TaskService {
     }
 
     task.action = action;
+    if (this.vault?.isYoloActive()) {
+      this.audit("yolo_auto_approved", { taskId: task.id, kind: action.kind });
+      const done = await this.#run(task, { prefix: "[YOLO] " });
+      return { outcome: done.status, taskId: task.id, yoloApproved: true };
+    }
     if (this.autoApproveReads && CATALOG[action.kind]?.readOnly === true) {
       this.audit("auto_approved_read", { taskId: task.id, kind: action.kind });
       const done = await this.#run(task);
@@ -125,7 +234,13 @@ export class TaskService {
     task.approval = { id: randomUUID(), expiresAt: this.now() + this.approvalTtlMs, used: false };
     this.#step(task, STATUS.awaiting);
     this.audit("awaiting_approval", { taskId: task.id, kind: action.kind });
-    await this.#notify(msg.chatId, `Quieres: ${CATALOG[action.kind].title}. Apruébalo en ISyPocket en los próximos ${Math.round(this.approvalTtlMs / 60000)} min.`);
+    const mins = Math.round(this.approvalTtlMs / 60000);
+    const prompt = this.vault?.isConfigured()
+      ? this.vault.isExpired()
+        ? `Quieres: ${CATALOG[action.kind].title}. Tu frase secreta venció (rotación cada ${this.vault.rotateDays} días); renuévala o aprueba en ISyPocket en los próximos ${mins} min.`
+        : `Quieres: ${CATALOG[action.kind].title}. Responde con tu frase secreta (verificación RSA) o apruébalo en ISyPocket en los próximos ${mins} min.`
+      : `Quieres: ${CATALOG[action.kind].title}. Apruébalo en ISyPocket en los próximos ${mins} min.`;
+    await this.#notify(msg.chatId, prompt);
     return { outcome: "awaiting_approval", taskId: task.id, approvalId: task.approval.id };
   }
 
@@ -155,7 +270,7 @@ export class TaskService {
     return this.#run(task);
   }
 
-  async #run(task) {
+  async #run(task, { prefix = "", suffix = "" } = {}) {
     const device = this.devices.get(task.deviceId);
     if (!device || device.owner !== task.ownerId) {
       task.reason = "El iPhone ya no está vinculado.";
@@ -180,12 +295,12 @@ export class TaskService {
       task.reason = null;
       this.#step(task, STATUS.completed);
       this.audit("completed", { taskId: task.id, receipt: result.evidence.receiptCode });
-      await this.#notify(task.chatId, `Hecho: ${result.evidence.summary}. Recibo ${result.evidence.receiptCode}.`);
+      await this.#notify(task.chatId, `${prefix}Hecho: ${result.evidence.summary}. Recibo ${result.evidence.receiptCode}.${suffix}`);
     } else {
       task.reason = result?.reason ?? "No hubo prueba de que se hiciera.";
       this.#step(task, STATUS.failed);
       this.audit("failed", { taskId: task.id });
-      await this.#notify(task.chatId, "No se pudo completar. No se hizo nada.");
+      await this.#notify(task.chatId, `${prefix}No se pudo completar. No se hizo nada.${suffix}`);
     }
     return this.view(task);
   }
