@@ -7,6 +7,11 @@
   "engines": { "node": ">=20" },
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "demo": "node scripts/demo.mjs"
+    "demo": "node scripts/demo.mjs",
+    "install-reqs": "bash scripts/install-reqs.sh",
+    "setup": "node scripts/setup.mjs",
+    "doctor": "node scripts/doctor.mjs",
+    "subscribe": "node scripts/linq-subscribe.mjs",
+    "start": "node scripts/serve.mjs"
   }
 }

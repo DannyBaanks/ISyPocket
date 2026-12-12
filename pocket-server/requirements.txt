@@ -1,0 +1,16 @@
+# ISyPocket pocket-server — Requisitos del sistema
+# Runtime Node.js: 0 dependencias npm (usa solo módulos estándar de Node >= 20)
+#
+# Instala automáticamente los CLIs faltantes con:
+#   bash scripts/install-reqs.sh
+#   (o: npm run install-reqs)
+
+node>=20.0.0           # Runtime del servidor, setup, doctor y tests
+@linqapp/cli>=2.8.0    # CLI oficial de Linq (linq signup / linq login / linq whoami)
+cloudflared>=2024.1    # Túnel HTTPS público hacia tu servidor local (sin cuenta obligatoria)
+
+# Opcionales (según los conectores que quieras activar):
+# - Cuenta Linq (LINQ_API_KEY) para recibir/responder iMessages reales
+# - Cuenta Nebius Token Factory (NEBIUS_API_KEY) para el planificador LLM real
+#   (o NVIDIA_API_KEY como fixture temporal OpenAI-compatible)
+# - GITHUB_TOKEN (Personal Access Token con scope repo/read) O isymcp-hub local

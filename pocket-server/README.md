@@ -9,11 +9,16 @@ iMessage → Linq webhook (signed) → planner (closed catalogue) → one-time a
 Everything runs with mocks by default: a fake Linq sender that only records messages, a keyword planner instead of Nebius, and a simulated iPhone that marks every receipt `(simulado)` / `DEMO-xxxx`.
 
 ```bash
-npm test        # 22 tests: signatures, dedupe, ownership, catalogue, expiry, rejection, offline, provider error, privacy, HTTP E2E
-npm run demo    # mock end-to-end transcript on 127.0.0.1
-node scripts/serve.mjs              # server for the app (prints a one-run token)
+npm run install-reqs  # verifica Node >= 20, instala @linqapp/cli y cloudflared si faltan, corre tests
+npm run setup         # asistente interactivo para poner tus propias API keys en .linq.env (chmod 600)
+npm run doctor        # verifica Linq, Nebius/NIM, ISyMCP Hub, GitHub y puerto local sin imprimir claves
+npm test              # pruebas unitarias y HTTP E2E
+npm run demo          # mock end-to-end transcript on 127.0.0.1
+npm start             # arranca el servidor (prints a one-run app token)
 ../scripts/pocket-linux-check.sh    # Swift PocketHTTPDataSource against this server, on Linux
 ```
+
+Guía completa copy-paste para conectar tus cuentas (Linq, Nebius, GitHub, ISyMCP): **[SETUP_GUIDE.md](./SETUP_GUIDE.md)** · Plantilla: **[.linq.env.example](./.linq.env.example)** · Requisitos: **[requirements.txt](./requirements.txt)**.
 
 | File | What it does |
 |---|---|

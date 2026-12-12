@@ -112,7 +112,7 @@ export class TaskService {
       task.reason = "Ese pedido no está entre las acciones permitidas.";
       this.#step(task, STATUS.denied);
       this.audit("out_of_catalog", { taskId: task.id });
-      await this.#notify(msg.chatId, "Todavía no puedo hacer eso. Puedo buscar en tu memoria, ver tus proyectos, revisar el disco, crear notas, abrir la demo o resumir tu actividad.");
+      await this.#notify(msg.chatId, "Todavía no puedo hacer eso. Puedo revisar tu GitHub (repos/issues/crear issue), buscar en tu memoria, ver proyectos, revisar el disco, crear notas o resumir tu actividad.");
       return { outcome: "denied", taskId: task.id };
     }
 

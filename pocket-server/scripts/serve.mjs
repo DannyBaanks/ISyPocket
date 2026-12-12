@@ -13,21 +13,23 @@
 //   NVIDIA_API_KEY        OpenAI-compatible NIM key from shell or .linq.env (never printed)
 //   POCKET_NVIDIA_FIXTURE=1  explicit opt-in to use NIM while Nebius account is pending
 //   POCKET_NVIDIA_MODEL   default: nvidia/nemotron-3.5-lightning-30b-a3b
-// Real ISyMCP Hub executor (optional; allowlisted tools only, never shell):
-//   POCKET_MCP=1          connect to local isymcp-hub Unix socket
+// Real connectors (optional; allowlisted tools only, never shell):
+//   POCKET_MCP=1          connect to local isymcp-hub Unix socket (ISyMem, disk, GitHub)
 //   POCKET_MCP_SOCKET     optional socket override (default $XDG_RUNTIME_DIR/isymcp/hub.sock)
+//   GITHUB_TOKEN          portable GitHub PAT for users without isymcp-hub (never printed)
+//   POCKET_GITHUB_REPO    default owner/repo for github_issues / github_create_issue
 //   POCKET_AUTO_APPROVE_READS=1  optional: auto-run read-only queries (writes always need approval)
 import { randomBytes } from "node:crypto";
 import { RecordingSender, LinqSender } from "../src/linq.mjs";
 import { MockPlanner, NebiusPlanner } from "../src/planner.mjs";
 import { SimulatedDevice } from "../src/device.mjs";
-import { McpDevice, IsyMcpHubClient, defaultMcpSocket } from "../src/mcp.mjs";
+import { McpDevice, IsyMcpHubClient, GitHubRestClient, defaultMcpSocket } from "../src/mcp.mjs";
 import { TaskService } from "../src/tasks.mjs";
 import { createPocketServer } from "../src/server.mjs";
 import { loadLocalEnv } from "../src/env.mjs";
 
-const loaded = loadLocalEnv();
 const env = process.env;
+const loaded = env.POCKET_MOCK_ONLY === "1" ? [] : loadLocalEnv();
 const port = Number(env.POCKET_PORT ?? 8787);
 const host = env.POCKET_HOST ?? "127.0.0.1";
 const appToken = env.POCKET_APP_TOKEN ?? randomBytes(16).toString("hex");
@@ -61,17 +63,20 @@ const planner = wantsNebius
     : new MockPlanner();
 
 const wantsMcp = env.POCKET_MCP === "1";
+const wantsGitHubRest = Boolean(env.GITHUB_TOKEN);
 const autoApproveReads = env.POCKET_AUTO_APPROVE_READS === "1";
 
 const simulated = new SimulatedDevice({ id: "demo-iphone", owner: "demo-user" });
 simulated.name = "iPhone de Daniel";
 simulated.model = "Simulado";
 
-const device = wantsMcp
+const device = (wantsMcp || wantsGitHubRest)
   ? new McpDevice({
       id: "demo-iphone",
       owner: "demo-user",
-      client: new IsyMcpHubClient({ socketPath: defaultMcpSocket(env) }),
+      client: wantsMcp ? new IsyMcpHubClient({ socketPath: defaultMcpSocket(env) }) : null,
+      githubClient: wantsGitHubRest ? new GitHubRestClient({ token: env.GITHUB_TOKEN }) : null,
+      defaultGitHubRepo: env.POCKET_GITHUB_REPO ?? "",
       fallback: simulated,
     })
   : simulated;
@@ -91,7 +96,12 @@ server.listen(port, host, () => {
     : wantsNvidiaFixture
       ? `NVIDIA NIM fixture (${nvidiaModel})`
       : "mock";
-  const executorLabel = wantsMcp ? `ISyMCP (real${autoApproveReads ? ", reads auto" : ""})` : "iPhone simulated";
+  const connectorParts = [];
+  if (wantsMcp) connectorParts.push("ISyMCP");
+  if (wantsGitHubRest) connectorParts.push("GitHub REST");
+  const executorLabel = connectorParts.length
+    ? `${connectorParts.join(" + ")} (real${autoApproveReads ? ", reads auto" : ""})`
+    : "iPhone simulated";
   console.log(`ISyPocket server on http://${host}:${port} · messaging: ${messagingLabel} · planner: ${plannerLabel} · executor: ${executorLabel}`);
   if (loaded.length) console.log(`Loaded from .linq.env: ${loaded.join(", ")}`);
   if (!env.POCKET_APP_TOKEN) console.log(`App token for this run: ${appToken}`);

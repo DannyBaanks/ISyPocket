@@ -28,6 +28,9 @@ public enum PocketActionKind: String, Codable, CaseIterable, Sendable {
     case recallMemory = "recall_memory"
     case listProjects = "list_projects"
     case checkDisk = "check_disk"
+    case githubRepos = "github_repos"
+    case githubIssues = "github_issues"
+    case githubCreateIssue = "github_create_issue"
 
     public var title: String {
         switch self {
@@ -37,6 +40,9 @@ public enum PocketActionKind: String, Codable, CaseIterable, Sendable {
         case .recallMemory: return "Buscar en tu memoria (ISyMem)"
         case .listProjects: return "Ver tus proyectos y pendientes"
         case .checkDisk: return "Revisar espacio en disco"
+        case .githubRepos: return "Ver tus repos de GitHub"
+        case .githubIssues: return "Ver issues de GitHub"
+        case .githubCreateIssue: return "Crear un issue en GitHub"
         }
     }
 
@@ -55,6 +61,12 @@ public enum PocketActionKind: String, Codable, CaseIterable, Sendable {
             return ["Solo consulta el índice de proyectos", "No cambia ningún repositorio"]
         case .checkDisk:
             return ["Solo lectura de espacio en disco", "No borra ni mueve archivos"]
+        case .githubRepos:
+            return ["Solo lista tus repositorios recientes", "No clona ni modifica código"]
+        case .githubIssues:
+            return ["Solo lee issues abiertos del repositorio", "No cierra ni edita issues"]
+        case .githubCreateIssue:
+            return ["Solo crea un issue con tu aprobación", "No hace push, merge ni borra nada"]
         }
     }
 
@@ -66,6 +78,9 @@ public enum PocketActionKind: String, Codable, CaseIterable, Sendable {
         case .recallMemory: return "brain.head.profile"
         case .listProjects: return "folder"
         case .checkDisk: return "internaldrive"
+        case .githubRepos: return "chevron.left.forwardslash.chevron.right"
+        case .githubIssues: return "exclamationmark.circle"
+        case .githubCreateIssue: return "plus.circle"
         }
     }
 }

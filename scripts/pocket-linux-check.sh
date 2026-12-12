@@ -17,7 +17,7 @@ SWIFTC="${SWIFTC:-$(command -v swiftc)}"
   "$ROOT/scripts/linux-check/main.swift" 2>&1 | grep -v "^$" || true
 [ -x "$OUT/check" ] || { echo "build failed"; exit 1; }
 
-POCKET_PORT="$PORT" POCKET_APP_TOKEN="$TOKEN" node "$ROOT/pocket-server/scripts/serve.mjs" >"$OUT/server.log" 2>&1 &
+POCKET_MOCK_ONLY=1 POCKET_PORT="$PORT" POCKET_APP_TOKEN="$TOKEN" node "$ROOT/pocket-server/scripts/serve.mjs" >"$OUT/server.log" 2>&1 &
 SERVER_PID=$!
 for _ in $(seq 50); do grep -q "on http" "$OUT/server.log" && break; sleep 0.1; done
 ISYPOCKET_SERVER="http://127.0.0.1:$PORT" ISYPOCKET_TOKEN="$TOKEN" "$OUT/check"

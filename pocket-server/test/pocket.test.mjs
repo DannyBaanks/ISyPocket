@@ -371,3 +371,47 @@ test("autoApproveReads runs read-only MCP queries immediately while writes still
   assert.equal(writeRes.outcome, "awaiting_approval");
   assert.equal(dev.executed.length, 1);
 });
+
+test("GitHub connector enforces endpoint allowlist, works with portable GITHUB_TOKEN, and requires approval for creating issues", async () => {
+  const { isAllowedGitHubCall, GitHubRestClient, McpDevice, McpError } = await import("../src/mcp.mjs");
+  assert.equal(isAllowedGitHubCall({ method: "GET", endpoint: "/user/repos" }), true);
+  assert.equal(isAllowedGitHubCall({ method: "GET", endpoint: "/repos/danny/isypocket/issues" }), true);
+  assert.equal(isAllowedGitHubCall({ method: "POST", endpoint: "/repos/danny/isypocket/issues" }), true);
+  assert.equal(isAllowedGitHubCall({ method: "DELETE", endpoint: "/repos/danny/isypocket" }), false);
+  assert.equal(isAllowedGitHubCall({ method: "GET", endpoint: "/user/emails" }), false);
+  assert.equal(isAllowedGitHubCall({ method: "POST", endpoint: "/repos/../admin/issues" }), false);
+
+  const calls = [];
+  const gh = new GitHubRestClient({
+    token: "ghp_test_token",
+    fetchImpl: async (url, init) => {
+      calls.push({ url, method: init.method, body: init.body ? JSON.parse(init.body) : null });
+      if (url.includes("/user/repos")) return { ok: true, status: 200, json: async () => [{ full_name: "danny/ISyPocket", private: true }] };
+      if (init.method === "POST" && url.includes("/issues")) return { ok: true, status: 201, json: async () => ({ number: 42, title: "Demo issue" }) };
+      return { ok: true, status: 200, json: async () => [] };
+    },
+  });
+  await assert.rejects(gh.callApi({ method: "DELETE", endpoint: "/repos/danny/ISyPocket" }), (e) => e instanceof McpError && e.code === "github_endpoint_not_allowed");
+
+  const dev = new McpDevice({ id: "dev-1", owner: "user-1", githubClient: gh, defaultGitHubRepo: "danny/ISyPocket" });
+  const sender = new RecordingSender();
+  const service = new TaskService({
+    identities: new Map([[OWNER, { userId: "user-1", deviceId: "dev-1" }]]),
+    devices: new Map([["dev-1", dev]]),
+    planner: new MockPlanner(),
+    sender,
+    autoApproveReads: true,
+  });
+
+  const reposRes = await service.handleInbound(parseInbound(inbound("¿Qué repos tengo en GitHub?", { eventId: "gh-1" })));
+  assert.equal(reposRes.outcome, STATUS.completed);
+  assert.match(sender.sent.at(-1).text, /danny\/ISyPocket/);
+  assert.match(sender.sent.at(-1).text, /Recibo GH-/);
+
+  const issueRes = await service.handleInbound(parseInbound(inbound('Crea un issue en danny/ISyPocket: "Demo issue"', { eventId: "gh-2" })));
+  assert.equal(issueRes.outcome, "awaiting_approval");
+  const done = await service.decide({ taskId: issueRes.taskId, approvalId: issueRes.approvalId, userId: "user-1", approve: true });
+  assert.equal(done.status, STATUS.completed);
+  assert.equal(done.evidence.simulated, false);
+  assert.match(done.evidence.summary, /Issue #42 creado en danny\/ISyPocket/);
+});

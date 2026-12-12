@@ -1,7 +1,7 @@
-// ISyMCP Hub executor: connects ISyPocket to a closed allowlist of MCP tools over the
-// local isymcp-hub Unix socket. Never exposes shell_exec or arbitrary tool calls.
-// Every action maps to one pre-approved (server, tool) pair and returns a compact,
-// non-sensitive receipt summary suitable for iMessage.
+// ISyMCP Hub & portable GitHub connector: connects ISyPocket to a closed allowlist
+// of MCP tools over isymcp-hub's Unix socket (plus optional direct GitHub REST API
+// when a user brings their own GITHUB_TOKEN without isymcp-hub).
+// Never exposes shell_exec, DELETE/PUT/PATCH, or arbitrary endpoints.
 import net from "node:net";
 import path from "node:path";
 import { DeviceOfflineError } from "./device.mjs";
@@ -13,16 +13,40 @@ export function defaultMcpSocket(env = process.env) {
   return path.join(runtimeDir, "isymcp", "hub.sock");
 }
 
-/** Closed allowlist: only these (server, tool) pairs may ever be called by ISyPocket. */
+/** Closed allowlist: only these (server, tool) pairs may ever be called via ISyMCP Hub. */
 export const MCP_ALLOWLIST = Object.freeze({
   recall_memory: Object.freeze({ server: "isymcp", tool: "memory_recall", readOnly: true }),
   list_projects: Object.freeze({ server: "isymcp", tool: "memory_projects", readOnly: true }),
   check_disk: Object.freeze({ server: "isymcp-disk", tool: "disk_report", readOnly: true }),
   create_note: Object.freeze({ server: "isymcp", tool: "memory_add", readOnly: false }),
+  github_repos: Object.freeze({ server: "isymcp", tool: "github_api", readOnly: true }),
+  github_issues: Object.freeze({ server: "isymcp", tool: "github_api", readOnly: true }),
+  github_create_issue: Object.freeze({ server: "isymcp", tool: "github_api", readOnly: false }),
 });
+
+const REPO_RE = /^[A-Za-z0-9._-]{1,64}\/[A-Za-z0-9._-]{1,100}$/;
 
 function isAllowedPair(server, tool) {
   return Object.values(MCP_ALLOWLIST).some((entry) => entry.server === server && entry.tool === tool);
+}
+
+function validRepo(str) {
+  if (!REPO_RE.test(str)) return false;
+  const [owner, repo] = str.split("/");
+  return owner !== "." && owner !== ".." && repo !== "." && repo !== ".." && !str.includes("..");
+}
+
+/** Extra guard on github_api: only safe GET repos/issues and POST issues on a valid owner/repo. */
+export function isAllowedGitHubCall({ method = "GET", endpoint = "" } = {}) {
+  const m = String(method).toUpperCase();
+  const ep = String(endpoint);
+  if (ep.includes("..")) return false;
+  if (m === "GET" && ep === "/user/repos") return true;
+  const g = ep.match(/^\/repos\/([^/]+\/[^/]+)\/(issues|pulls)$/);
+  if (m === "GET" && g && validRepo(g[1])) return true;
+  const p = ep.match(/^\/repos\/([^/]+\/[^/]+)\/issues$/);
+  if (m === "POST" && p && validRepo(p[1])) return true;
+  return false;
 }
 
 export class McpError extends Error {
@@ -31,13 +55,16 @@ export class McpError extends Error {
 
 /** Minimal zero-dependency MCP JSON-RPC client over isymcp-hub's Unix socket. */
 export class IsyMcpHubClient {
-  constructor({ socketPath = defaultMcpSocket(), timeoutMs = 12_000, connectImpl = net.createConnection } = {}) {
+  constructor({ socketPath = defaultMcpSocket(), timeoutMs = 15_000, connectImpl = net.createConnection } = {}) {
     Object.assign(this, { socketPath, timeoutMs, connectImpl });
   }
 
   async callTool({ server, tool, args = {} }) {
     if (!isAllowedPair(server, tool)) {
       throw new McpError("tool_not_allowed", `MCP tool ${server}/${tool} is not on the ISyPocket allowlist`);
+    }
+    if (tool === "github_api" && !isAllowedGitHubCall(args)) {
+      throw new McpError("github_endpoint_not_allowed", `GitHub call ${args?.method ?? "GET"} ${args?.endpoint ?? ""} is not allowed`);
     }
     return new Promise((resolve, reject) => {
       let settled = false;
@@ -59,7 +86,7 @@ export class IsyMcpHubClient {
           jsonrpc: "2.0",
           id: 1,
           method: "initialize",
-          params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "isypocket", version: "0.1.0" } },
+          params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "isypocket", version: "0.2.0" } },
         }) + "\n");
       });
 
@@ -104,9 +131,68 @@ export class IsyMcpHubClient {
   }
 }
 
+/** Portable direct GitHub REST connector for users who bring their own GITHUB_TOKEN (no isymcp-hub needed). */
+export class GitHubRestClient {
+  constructor({ token, baseUrl = "https://api.github.com", fetchImpl = fetch, timeoutMs = 10_000 } = {}) {
+    if (!token) throw new McpError("no_github_token", "GITHUB_TOKEN is required");
+    Object.assign(this, { token, baseUrl, fetchImpl, timeoutMs });
+  }
+
+  async callApi({ method = "GET", endpoint, params = null, body = null }) {
+    if (!isAllowedGitHubCall({ method, endpoint })) {
+      throw new McpError("github_endpoint_not_allowed", `GitHub call ${method} ${endpoint} is not allowed`);
+    }
+    const url = new URL(`${this.baseUrl}${endpoint}`);
+    if (params && typeof params === "object") {
+      for (const [k, v] of Object.entries(params)) {
+        if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
+      }
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    if (typeof timer.unref === "function") timer.unref();
+    try {
+      const res = await this.fetchImpl(url.toString(), {
+        method,
+        signal: controller.signal,
+        headers: {
+          accept: "application/vnd.github+json",
+          authorization: `Bearer ${this.token}`,
+          "user-agent": "ISyPocket/0.2",
+          ...(body ? { "content-type": "application/json" } : {}),
+        },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        return { isError: true, text: data?.message ?? `GitHub HTTP ${res.status}`, parsed: { ok: false, status: res.status, error: data?.message ?? `HTTP ${res.status}` } };
+      }
+      return { isError: false, text: JSON.stringify(data), parsed: { ok: true, status: res.status, data } };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
 function clip(text, max = 380) {
   const clean = String(text ?? "").replace(/\s+/g, " ").trim();
   return clean.length > max ? clean.slice(0, max - 1) + "…" : clean;
+}
+
+export function parseRepoSpec(detail, defaultRepo = "") {
+  const m = String(detail ?? "").match(/\b([A-Za-z0-9._-]{1,64}\/[A-Za-z0-9._-]{1,100})\b/);
+  if (m && validRepo(m[1])) return m[1];
+  if (defaultRepo && validRepo(defaultRepo.trim())) return defaultRepo.trim();
+  return null;
+}
+
+export function parseIssueSpec(detail, defaultRepo = "") {
+  const text = String(detail ?? "").trim();
+  const repo = parseRepoSpec(text, defaultRepo);
+  let title = text;
+  if (repo) title = title.replace(repo, "").replace(/^[\s:–—-]+/, "").trim();
+  title = title.replace(/^["“]|["”]$/g, "").trim();
+  return { repo, title: title || "Nuevo issue desde ISyPocket" };
 }
 
 export function formatRecallSummary(parsed, rawText, query) {
@@ -176,27 +262,111 @@ export function formatDiskSummary(parsed, rawText) {
   return clip(rawText || "Reporte de disco consultado");
 }
 
+export function formatGitHubReposSummary(parsed, rawText) {
+  const list = Array.isArray(parsed?.data) ? parsed.data : Array.isArray(parsed) ? parsed : null;
+  if (list) {
+    if (!list.length) return "GitHub: no encontré repositorios en esta cuenta";
+    const names = list.slice(0, 5).map((r) => `${r.full_name ?? r.name}${r.private ? " (priv)" : ""}`);
+    return clip(`GitHub repos recientes: ${names.join(", ")}`);
+  }
+  return clip(rawText || "Repositorios de GitHub consultados");
+}
+
+export function formatGitHubIssuesSummary(parsed, rawText, repo) {
+  const list = Array.isArray(parsed?.data) ? parsed.data : Array.isArray(parsed) ? parsed : null;
+  if (list) {
+    const onlyIssues = list.filter((x) => !x.pull_request);
+    if (!onlyIssues.length) return clip(`GitHub ${repo}: sin issues abiertos`);
+    const top = onlyIssues.slice(0, 4).map((i) => `#${i.number} ${clip(i.title, 45)}`);
+    return clip(`GitHub ${repo} (${onlyIssues.length} abiertos): ${top.join("; ")}`);
+  }
+  return clip(rawText || `Issues de ${repo} consultados`);
+}
+
+export function formatGitHubIssueCreated(parsed, repo, fallbackTitle) {
+  const issue = parsed?.data ?? parsed;
+  const num = issue?.number ? `#${issue.number}` : "";
+  const title = issue?.title ?? fallbackTitle;
+  return clip(`Issue ${num} creado en ${repo}: "${title}"`);
+}
+
 /**
- * Device/executor adapter backed by ISyMCP Hub (with optional fallback for local/simulated actions).
+ * Device/executor adapter backed by ISyMCP Hub and/or portable GitHub REST API,
+ * with optional fallback for simulated/iPhone actions.
  */
 export class McpDevice {
-  constructor({ id = "isymcp-hub", owner = "owner", client = new IsyMcpHubClient(), fallback = null, online = true } = {}) {
-    Object.assign(this, { id, owner, client, fallback, online, executed: [] });
+  constructor({ id = "isymcp-hub", owner = "owner", client = null, githubClient = null, defaultGitHubRepo = "", fallback = null, online = true } = {}) {
+    Object.assign(this, { id, owner, client, githubClient, defaultGitHubRepo, fallback, online, executed: [] });
     this.kind = "mcp";
-    this.name = "ISyMCP Hub";
-    this.model = "MCP Allowlist";
+    this.name = client ? "ISyMCP Hub" : "Conectores ISyPocket";
+    this.model = client && githubClient ? "ISyMCP + GitHub" : client ? "ISyMCP Allowlist" : "GitHub REST";
     this.counter = 7100;
   }
 
+  async #callGitHub(args) {
+    if (this.client) return { res: await this.client.callTool({ server: "isymcp", tool: "github_api", args }), server: "isymcp", tool: "github_api", prefix: "MCP" };
+    if (this.githubClient) return { res: await this.githubClient.callApi(args), server: "github-rest", tool: "github_api", prefix: "GH" };
+    return null;
+  }
+
   async execute(task) {
-    if (!this.online) throw new DeviceOfflineError("ISyMCP Hub offline");
+    if (!this.online) throw new DeviceOfflineError("Conectores desconectados");
     const kind = task?.action?.kind;
     const detail = String(task?.action?.detail ?? "").trim();
-    const spec = MCP_ALLOWLIST[kind];
 
-    if (!spec) {
+    // GitHub actions (work via ISyMCP Hub OR direct GITHUB_TOKEN)
+    if (kind === "github_repos" || kind === "github_issues" || kind === "github_create_issue") {
+      let args;
+      let repo = null;
+      let issueTitle = null;
+      if (kind === "github_repos") {
+        args = { method: "GET", endpoint: "/user/repos", params: { sort: "updated", per_page: 5 } };
+      } else if (kind === "github_issues") {
+        repo = parseRepoSpec(detail, this.defaultGitHubRepo);
+        if (!repo) return { ok: false, reason: "Especifica el repo como owner/repo o configura POCKET_GITHUB_REPO en .linq.env." };
+        args = { method: "GET", endpoint: `/repos/${repo}/issues`, params: { state: "open", per_page: 5 } };
+      } else if (kind === "github_create_issue") {
+        const spec = parseIssueSpec(detail, this.defaultGitHubRepo);
+        repo = spec.repo;
+        issueTitle = spec.title;
+        if (!repo) return { ok: false, reason: "Especifica el repo como owner/repo o configura POCKET_GITHUB_REPO en .linq.env." };
+        args = { method: "POST", endpoint: `/repos/${repo}/issues`, body: { title: issueTitle, body: "Creado desde ISyPocket con aprobación humana." } };
+      }
+
+      const call = await this.#callGitHub(args);
+      if (!call) {
+        if (this.fallback) return this.fallback.execute(task);
+        return { ok: false, reason: "GitHub no está configurado (activa POCKET_MCP=1 o agrega GITHUB_TOKEN en .linq.env)." };
+      }
+      const { res, server, tool, prefix } = call;
+      if (res.isError || res.parsed?.ok === false) {
+        return { ok: false, reason: clip(res.parsed?.error ?? res.text ?? "GitHub devolvió un error.", 160) };
+      }
+      this.executed.push(task.id);
+      this.counter += 1;
+      const summary = kind === "github_repos"
+        ? formatGitHubReposSummary(res.parsed, res.text)
+        : kind === "github_issues"
+          ? formatGitHubIssuesSummary(res.parsed, res.text, repo)
+          : formatGitHubIssueCreated(res.parsed, repo, issueTitle);
+      return {
+        ok: true,
+        evidence: {
+          summary,
+          receiptCode: `${prefix}-${this.counter}`,
+          recordedAt: new Date().toISOString(),
+          simulated: false,
+          mcpServer: server,
+          mcpTool: tool,
+        },
+      };
+    }
+
+    // ISyMCP Hub local tools
+    const spec = MCP_ALLOWLIST[kind];
+    if (!spec || !this.client) {
       if (this.fallback) return this.fallback.execute(task);
-      return { ok: false, reason: "Acción no soportada por ISyMCP Hub." };
+      return { ok: false, reason: "Acción no disponible sin ISyMCP Hub (activa POCKET_MCP=1)." };
     }
 
     let args;
