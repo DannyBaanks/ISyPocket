@@ -4,7 +4,7 @@ Estado al 2026-12-12. Solo se leyó documentación pública. **No se creó ningu
 
 | Sponsor | Rol en ISyPocket | Estado |
 |---|---|---|
-| Linq (Main: One Text Away) | Canal iMessage de entrada y salida | MOCK — falta cuenta sandbox |
+| Linq (Main: One Text Away) | Canal iMessage de entrada y salida | LISTO PARA REAL — `LinqSender` y `linq-subscribe.mjs`; falta que Danny lo arranque con su clave |
 | Nebius Token Factory (Power-Up) | Interpreta el mensaje y elige una acción del catálogo | MOCK — falta API key |
 | Shelled AI (Power-Up) | Propuesta: componente Activity/Task Receipt | BLOCKED — no hay docs públicas de API |
 
@@ -17,7 +17,9 @@ Fuente: https://linqapp.com/hackathon y https://docs.linqapp.com (guías de webh
 - **Evento de entrada:** `message.received`. En `webhook_version` 2026-02-03: `event_id` y `created_at` arriba; `data.chat.id`, `data.sender_handle`, `data.parts[]` (`type: "text"`, `value`).
 - **Firma:** Standard Webhooks. Headers `webhook-id`, `webhook-timestamp`, `webhook-signature` (`v1,<base64>`). HMAC-SHA256 sobre `{webhook-id}.{webhook-timestamp}.{cuerpo crudo}` con el secreto sin el prefijo `whsec_`, decodificado de base64. Rechazar timestamps de más de 5 minutos; comparar en tiempo constante.
 - **Entrega:** al menos una vez; timeout 10 s; reintentos con backoff hasta 1 h. Deduplicar por `event_id` (los reintentos traen firma nueva, no deduplicar por bytes).
-- **Pendiente de verificar en la referencia de API:** URL base y endpoint exacto para enviar mensajes (la guía solo muestra `GET /v3/chats/{chatId}/messages` y el SDK `@linqapp/sdk`).
+- **Envío:** `POST https://api.linqapp.com/api/partner/v3/chats/{chatId}/messages`, `Authorization: Bearer <key>`, cuerpo `{"message":{"parts":[{"type":"text","value":"..."}]}}` (referencia de API, método send).
+- **Webhook:** `POST .../v3/webhook-subscriptions` con `target_url` HTTPS y `subscribed_events: ["message.received"]`; devuelve `signing_secret` una sola vez.
+- **Cómo se usa la clave:** la pone Danny en `pocket-server/.linq.env` (ignorado por git, modo 600). Ni el código ni los logs la imprimen.
 
 ## Nebius Token Factory
 

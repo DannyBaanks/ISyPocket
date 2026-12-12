@@ -255,3 +255,24 @@ test("HTTP: app composer request and snapshot in the app's shape", async () => {
     server.close();
   }
 });
+
+test("LinqSender posts a text part with Bearer auth and never throws", async () => {
+  const { LinqSender } = await import("../src/linq.mjs");
+  const calls = [];
+  const ok = new LinqSender({ apiKey: "test-key", fetchImpl: async (url, init) => { calls.push({ url, init }); return { ok: true, json: async () => ({ message: { id: "m1", delivery_status: "queued" } }) }; } });
+  const chat = "3c90c3cc-0d44-4b50-8888-8dd25736052a";
+  const r = await ok.send(chat, "Hola");
+  assert.equal(r.ok, true);
+  assert.equal(calls[0].url, `https://api.linqapp.com/api/partner/v3/chats/${chat}/messages`);
+  assert.equal(calls[0].init.headers.authorization, "Bearer test-key");
+  assert.deepEqual(JSON.parse(calls[0].init.body), { message: { parts: [{ type: "text", value: "Hola" }] } });
+  const down = new LinqSender({ apiKey: "k", fetchImpl: async () => { throw new Error("x"); } });
+  assert.deepEqual(await down.send(chat, "x"), { ok: false, error: "network" });
+  assert.equal((await ok.send("../../etc", "x")).error, "bad_chat_id");
+});
+
+test("unlinked sender gets no reply", async () => {
+  const { service, sender } = setup();
+  await service.handleInbound(parseInbound(inbound("hola", { sender: "+15559999999", eventId: "u1" })));
+  assert.equal(sender.sent.length, 0);
+});

@@ -65,8 +65,8 @@ export class TaskService {
   async #handleNew(msg) {
     const identity = this.identities.get(msg.sender);
     if (!identity) {
+      // No reply: answering unknown numbers would spend sandbox contacts and invite spam.
       this.audit("unlinked_sender", { eventId: msg.eventId });
-      await this.#notify(msg.chatId, "Este número no está vinculado a ISyPocket. Abre la app para vincularlo.");
       return { outcome: "unlinked" };
     }
     if (!this.#allow(msg.sender)) {

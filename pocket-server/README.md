@@ -9,7 +9,7 @@ iMessage → Linq webhook (signed) → planner (closed catalogue) → one-time a
 Everything runs with mocks by default: a fake Linq sender that only records messages, a keyword planner instead of Nebius, and a simulated iPhone that marks every receipt `(simulado)` / `DEMO-xxxx`.
 
 ```bash
-npm test        # 20 tests: signatures, dedupe, ownership, catalogue, expiry, rejection, offline, provider error, privacy, HTTP E2E
+npm test        # 22 tests: signatures, dedupe, ownership, catalogue, expiry, rejection, offline, provider error, privacy, HTTP E2E
 npm run demo    # mock end-to-end transcript on 127.0.0.1
 node scripts/serve.mjs              # server for the app (prints a one-run token)
 ../scripts/pocket-linux-check.sh    # Swift PocketHTTPDataSource against this server, on Linux
@@ -25,3 +25,18 @@ node scripts/serve.mjs              # server for the app (prints a one-run token
 | `src/appapi.mjs` | Snapshot in the exact shape of the Swift `PocketSnapshot` |
 
 Not done here: real Linq number, real Nebius calls, the real iPhone adapter, persistence (state is in memory). The app uses `PocketHTTPDataSource` only when `ISYPOCKET_SERVER` and `ISYPOCKET_TOKEN` are set; otherwise demo fixtures.
+
+## Real Linq (messaging only; planner and iPhone stay simulated)
+
+Run these yourself; the key and the signing secret are never printed or committed.
+
+```bash
+cd pocket-server
+echo 'LINQ_API_KEY=<your key>' >> .linq.env && chmod 600 .linq.env   # .linq.env is git-ignored
+echo 'POCKET_OWNER_HANDLE=+52XXXXXXXXXX' >> .linq.env                # your own number, as Linq sends it
+cloudflared tunnel --url http://127.0.0.1:8787                       # terminal 1: note the https URL
+node scripts/linq-subscribe.mjs https://<tunnel-host>/webhooks/linq  # once: saves LINQ_WEBHOOK_SECRET to .linq.env
+node scripts/serve.mjs                                               # terminal 2: says "messaging: Linq (real)"
+```
+
+Then text the Linq number from your phone (sandbox is inbound-first). Only `POCKET_OWNER_HANDLE` is linked; other numbers get no reply. Approve in the app or with `curl` against `/api/tasks/:id/decision`.

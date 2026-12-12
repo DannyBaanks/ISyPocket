@@ -74,6 +74,42 @@ export function parseInbound(event) {
   };
 }
 
+export const LINQ_API_BASE = "https://api.linqapp.com/api/partner";
+
+/**
+ * Real outbound sender: POST /v3/chats/{chatId}/messages with a text part.
+ * The API key is read by the caller from the environment; it is never logged.
+ * Failures are reported, not thrown, so a webhook is never retried because a reply failed.
+ */
+export class LinqSender {
+  constructor({ apiKey, baseUrl = LINQ_API_BASE, fetchImpl = fetch, timeoutMs = 8000, log = () => {} }) {
+    if (!apiKey) throw new Error("LinqSender needs an API key");
+    Object.assign(this, { apiKey, baseUrl, fetchImpl, timeoutMs, log });
+  }
+
+  async send(chatId, text) {
+    if (!/^[0-9a-fA-F-]{8,64}$/.test(chatId ?? "")) return { ok: false, error: "bad_chat_id" };
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    try {
+      const res = await this.fetchImpl(`${this.baseUrl}/v3/chats/${encodeURIComponent(chatId)}/messages`, {
+        method: "POST",
+        signal: controller.signal,
+        headers: { "content-type": "application/json", authorization: `Bearer ${this.apiKey}` },
+        body: JSON.stringify({ message: { parts: [{ type: "text", value: String(text).slice(0, 2000) }] } }),
+      });
+      if (!res.ok) { this.log(`linq send failed: HTTP ${res.status}`); return { ok: false, error: `http_${res.status}` }; }
+      const body = await res.json().catch(() => ({}));
+      return { ok: true, id: body?.message?.id ?? null, status: body?.message?.delivery_status ?? null };
+    } catch (err) {
+      this.log(`linq send failed: ${err.name === "AbortError" ? "timeout" : "network"}`);
+      return { ok: false, error: err.name === "AbortError" ? "timeout" : "network" };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
 /** Outbound messages go through an injected sender. The default only records them. */
 export class RecordingSender {
   constructor() { this.sent = []; }
