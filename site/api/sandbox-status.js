@@ -5,8 +5,8 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: "method_not_allowed" });
   }
 
-  const upstream = (process.env.PUBLIC_SANDBOX_UPSTREAM || "").trim().replace(/\/+$/, "");
-  const secret = (process.env.PUBLIC_SANDBOX_SECRET || "").trim();
+  const upstream = (process.env.POCKET_SANDBOX_UPSTREAM || "").trim().replace(/\/+$/, "");
+  const secret = (process.env.POCKET_SANDBOX_SECRET || "").trim();
   if (!upstream || !secret) {
     return res.status(503).json({
       ok: false,
