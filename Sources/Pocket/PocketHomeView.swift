@@ -8,6 +8,8 @@ public struct PocketHomeView: View {
     @State private var draft = ""
     @State private var selectedTask: PocketTask?
     @State private var guidance: String?
+    @State private var latestTaskID: String?
+    @State private var showingSuggestions = false
     @FocusState private var composing: Bool
 
     public init(store: PocketStore, openApprovals: @escaping () -> Void, openActivity: @escaping () -> Void,
@@ -33,37 +35,65 @@ public struct PocketHomeView: View {
 
     public var body: some View {
         NavigationStack {
-            ScrollView {
-                PocketStateContainer(store: store) {
-                    VStack(alignment: .leading, spacing: PocketSpace.l) {
-                        if store.snapshot?.isDemoData == true { PocketDemoBanner() }
-                        greeting
-                        composer
+            ScrollViewReader { scroll in
+                ScrollView {
+                    PocketStateContainer(store: store) {
+                        LazyVStack(alignment: .leading, spacing: PocketSpace.xl) {
+                            if store.snapshot?.isDemoData == true { PocketDemoBanner() }
+                            greeting
+                            if let guidance {
+                                PocketCard {
+                                    Label(guidance, systemImage: "sparkles")
+                                        .font(PocketFont.callout)
+                                        .foregroundStyle(PocketPalette.textPrimary)
+                                }
+                            }
+                            if store.tasks.isEmpty || guidance != nil || showingSuggestions { suggestionRow }
+                            conversation
+                            textMeCard
+                        }
+                        .padding(PocketSpace.l)
+                    }
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .refreshable { await store.refresh() }
+                .onChange(of: latestTaskID) { id in
+                    if let id { scroll.scrollTo(id, anchor: .top) }
+                }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if store.state == .ready {
+                    VStack(alignment: .leading, spacing: PocketSpace.s) {
                         if store.submitting {
                             Label("Preparando tu solicitud…", systemImage: "ellipsis")
-                                .font(PocketFont.callout)
+                                .font(PocketFont.caption)
                                 .foregroundStyle(PocketPalette.textSecondary)
                         }
-                        if let guidance {
-                            PocketCard {
-                                Label(guidance, systemImage: "sparkles")
-                                    .font(PocketFont.callout)
-                                    .foregroundStyle(PocketPalette.textPrimary)
-                            }
-                        }
-                        suggestionRow
-                        approvalsTeaser
-                        activeTasks
-                        recent
-                        textMeCard
+                        composer
                     }
-                    .padding(PocketSpace.l)
+                    .padding(.horizontal, PocketSpace.l)
+                    .padding(.vertical, PocketSpace.s)
+                    .background(PocketPalette.background)
+                    .overlay(alignment: .top) {
+                        Divider().overlay(PocketPalette.border)
+                    }
                 }
             }
             .background(PocketPalette.background.ignoresSafeArea())
-            .refreshable { await store.refresh() }
-            .navigationTitle("Inicio")
+            .navigationTitle("ISyPocket")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if store.state == .ready && !store.tasks.isEmpty {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button {
+                            showingSuggestions.toggle()
+                        } label: {
+                            Label("Sugerencias", systemImage: "lightbulb")
+                        }
+                        .accessibilityAddTraits(showingSuggestions ? .isSelected : [])
+                    }
+                }
+            }
             .sheet(item: $selectedTask) { task in
                 NavigationStack {
                     PocketReceiptView(store: store, taskID: task.id)
@@ -74,18 +104,15 @@ public struct PocketHomeView: View {
                         }
                 }
             }
-            .navigationDestination(for: PocketTask.self) { task in
-                PocketReceiptView(store: store, taskID: task.id)
-            }
         }
     }
 
     private var greeting: some View {
         VStack(alignment: .leading, spacing: PocketSpace.xs) {
-            Text("Hola, \(store.snapshot?.ownerName ?? "")")
+            Text("¿En qué te ayudo hoy?")
                 .font(PocketFont.display)
                 .foregroundStyle(PocketPalette.textPrimary)
-            Text("¿Qué quieres que haga?")
+            Text(store.isLocal ? "Notas y recordatorios en este iPhone." : "Cuéntame qué necesitas. Aquí puedes seguir el avance.")
                 .font(PocketFont.body)
                 .foregroundStyle(PocketPalette.textSecondary)
         }
@@ -137,7 +164,7 @@ public struct PocketHomeView: View {
 
     private var composer: some View {
         HStack(spacing: PocketSpace.s) {
-            TextField("Pídele algo a ISyPocket…", text: $draft, axis: .vertical)
+            TextField("Escribe una solicitud…", text: $draft, axis: .vertical)
                 .lineLimit(1...4)
                 .focused($composing)
                 .font(PocketFont.body)
@@ -160,7 +187,7 @@ public struct PocketHomeView: View {
                     .background(PocketPalette.accent, in: Circle())
             }
             .disabled(store.submitting || draft.trimmingCharacters(in: .whitespaces).isEmpty)
-            .opacity(draft.trimmingCharacters(in: .whitespaces).isEmpty ? 0.45 : 1)
+            .opacity(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.45 : 1)
             .accessibilityLabel("Enviar solicitud")
         }
     }
@@ -183,67 +210,66 @@ public struct PocketHomeView: View {
     }
 
     @ViewBuilder
-    private var approvalsTeaser: some View {
+    private var conversation: some View {
         let pending = store.pendingApprovals
-        if let first = pending.first {
-            Button(action: openApprovals) {
-                PocketCard(highlighted: true) {
-                    HStack(spacing: PocketSpace.m) {
-                        Image(systemName: "hand.raised.fill")
-                            .font(.title3)
-                            .foregroundStyle(PocketPalette.attention)
-                            .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(pending.count == 1 ? "1 solicitud espera tu OK" : "\(pending.count) solicitudes esperan tu OK")
-                                .font(PocketFont.headline)
-                            Text(first.task.action?.kind.title ?? first.task.request)
-                                .font(PocketFont.callout)
-                                .foregroundStyle(PocketPalette.textSecondary)
+        let active = store.tasks.filter { $0.status == .running || $0.status == .received }
+        let finished = store.tasks.filter { task in
+            ![.running, .received, .awaitingApproval].contains(task.status)
+        }
+        let attention = pending.map(\.task) + active
+        let visible = Array(attention.prefix(3)) + Array(finished.prefix(3))
+        if !visible.isEmpty {
+            PocketSectionHeader("Tu conversación")
+            ForEach(visible) { task in
+                conversationTurn(task, approval: pending.first(where: { $0.task.id == task.id })?.approval)
+                    .id(task.id)
+            }
+            if pending.count + active.count > 3 && !pending.isEmpty {
+                Button("Ver permisos pendientes", action: openApprovals)
+                    .buttonStyle(PocketSecondaryButtonStyle())
+            }
+            Button("Ver toda la actividad", action: openActivity)
+                .buttonStyle(PocketSecondaryButtonStyle())
+        }
+    }
+
+    private func conversationTurn(_ task: PocketTask, approval: PocketApproval?) -> some View {
+        VStack(alignment: .leading, spacing: PocketSpace.s) {
+            VStack(alignment: .trailing, spacing: PocketSpace.xs) {
+                Text(task.channel == .iMessage ? "Tú por iMessage" : "Tú")
+                    .font(PocketFont.caption)
+                    .foregroundStyle(PocketPalette.textSecondary)
+                Text(task.request)
+                    .font(PocketFont.body)
+                    .foregroundStyle(PocketPalette.textPrimary)
+                    .padding(PocketSpace.m)
+                    .background(PocketPalette.accentSoft, in: RoundedRectangle(cornerRadius: PocketRadius.button))
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            if let approval {
+                PocketApprovalCard(store: store, approval: approval, task: task, showsRequest: false)
+            } else {
+                PocketCard {
+                    VStack(alignment: .leading, spacing: PocketSpace.s) {
+                        PocketStatusBadge(task.displayStatus)
+                        if let summary = task.evidence?.summary, !summary.isEmpty {
+                            Text(summary).lineLimit(5)
+                        } else if let note = task.note {
+                            Text(note)
+                        } else if task.status == .running || task.status == .received {
+                            Text(task.queued == true ? "Esperando al dispositivo." : "ISyPocket está trabajando en tu solicitud.")
                         }
-                        Spacer()
-                        Image(systemName: "chevron.right").foregroundStyle(PocketPalette.textSecondary)
+                        Button(task.evidence == nil ? "Ver detalle" : "Ver recibo") {
+                            selectedTask = task
+                        }
+                        .font(PocketFont.callout.weight(.semibold))
+                        .foregroundStyle(PocketPalette.accent)
+                        .frame(minHeight: PocketSpace.tap)
                     }
+                    .font(PocketFont.callout)
                     .foregroundStyle(PocketPalette.textPrimary)
                 }
             }
-            .buttonStyle(.plain)
-        }
-    }
-
-    @ViewBuilder
-    private var activeTasks: some View {
-        let running = store.tasks.filter { $0.status == .running || $0.status == .received }
-        if !running.isEmpty {
-            PocketSectionHeader("En curso")
-            ForEach(running) { task in
-                NavigationLink(value: task) { PocketTaskRow(task: task) }
-                    .buttonStyle(.plain)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var recent: some View {
-        PocketSectionHeader("Recientes")
-        let items = Array(store.tasks.filter {
-            $0.status != .running && $0.status != .received && $0.status != .awaitingApproval
-        }.prefix(3))
-        if items.isEmpty {
-            PocketCard {
-                PocketMessageView(symbol: "sparkles", title: "Todavía nada por aquí",
-                                  message: "Tu primera solicitud aparecerá aquí con su recibo.")
-            }
-        } else {
-            VStack(spacing: PocketSpace.s) {
-                ForEach(items) { task in
-                    NavigationLink(value: task) { PocketTaskRow(task: task) }
-                        .buttonStyle(.plain)
-                }
-            }
-            Button("Ver toda la actividad", action: openActivity)
-                .font(PocketFont.callout.weight(.semibold))
-                .foregroundStyle(PocketPalette.accent)
-                .frame(minHeight: PocketSpace.tap)
         }
     }
 
@@ -261,8 +287,7 @@ public struct PocketHomeView: View {
         Task {
             guard let task = await store.submit(text) else { return }
             if draft == text { draft = "" }
-            if task.status == .awaitingApproval { openApprovals() }
-            else { selectedTask = task }
+            latestTaskID = task.id
         }
     }
 }

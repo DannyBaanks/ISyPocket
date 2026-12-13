@@ -25,7 +25,11 @@ public struct PocketApprovalsView: View {
                                 }
                             }
                         }
-                        rules
+                        if !pending.isEmpty {
+                            Text("Cada permiso caduca y se puede usar una vez.")
+                                .font(PocketFont.caption)
+                                .foregroundStyle(PocketPalette.textSecondary)
+                        }
                     }
                     .padding(PocketSpace.l)
                 }
@@ -46,22 +50,6 @@ public struct PocketApprovalsView: View {
         }
     }
 
-    private var rules: some View {
-        VStack(alignment: .leading, spacing: PocketSpace.s) {
-            PocketSectionHeader("Cómo funciona")
-            ruleRow("1.circle", "Cada acción se aprueba una vez. No hay permisos permanentes.")
-            ruleRow("2.circle", "Si no respondes a tiempo, la solicitud vence y no se hace nada.")
-            ruleRow("3.circle", "ISyPocket no compra, no escribe a otras personas y no toca tus contraseñas.")
-        }
-    }
-
-    private func ruleRow(_ symbol: String, _ text: String) -> some View {
-        Label {
-            Text(text).font(PocketFont.callout).foregroundStyle(PocketPalette.textSecondary)
-        } icon: {
-            Image(systemName: symbol).foregroundStyle(PocketPalette.accent)
-        }
-    }
 }
 
 public struct PocketApprovalCard: View {
@@ -69,10 +57,13 @@ public struct PocketApprovalCard: View {
     let approval: PocketApproval
     let task: PocketTask
 
+    let showsRequest: Bool
     let showReceipt: (PocketTask) -> Void
 
     public init(store: PocketStore, approval: PocketApproval, task: PocketTask,
+                showsRequest: Bool = true,
                 showReceipt: @escaping (PocketTask) -> Void = { _ in }) {
+        self.showsRequest = showsRequest
         self.showReceipt = showReceipt
         self.store = store
         self.approval = approval
@@ -92,10 +83,11 @@ public struct PocketApprovalCard: View {
                     }
                 }
 
-                VStack(alignment: .leading, spacing: PocketSpace.xs) {
-                    Text("Pediste").font(PocketFont.caption).foregroundStyle(PocketPalette.textSecondary)
-                    Text("“\(task.request)”").font(PocketFont.body)
-                    Text(approval.requestedBy).font(PocketFont.caption).foregroundStyle(PocketPalette.textSecondary)
+                if showsRequest {
+                    VStack(alignment: .leading, spacing: PocketSpace.xs) {
+                        Text("“\(task.request)”").font(PocketFont.body)
+                        Text(approval.requestedBy).font(PocketFont.caption).foregroundStyle(PocketPalette.textSecondary)
+                    }
                 }
 
                 if let action = task.action {
