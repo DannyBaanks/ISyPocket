@@ -10,6 +10,7 @@ trap 'kill "${SERVER_PID:-}" 2>/dev/null || true; rm -rf "$OUT"' EXIT
 
 SWIFTC="${SWIFTC:-$(command -v swiftc)}"
 "$SWIFTC" -parse-as-library -o "$OUT/check" \
+  "$ROOT/Sources/Pocket/PocketLocalDataSource.swift" \
   "$ROOT/Sources/Pocket/PocketModels.swift" \
   "$ROOT/Sources/Pocket/PocketDataSource.swift" \
   "$ROOT/Sources/Pocket/MockPocketDataSource.swift" \

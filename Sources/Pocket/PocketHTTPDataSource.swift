@@ -28,6 +28,7 @@ public actor PocketHTTPDataSource: PocketDataSource {
 
     public func load() async throws -> PocketSnapshot {
         let data = try await request("GET", "api/snapshot")
+        try Task.checkCancellation()
         let wire = try Self.decoder.decode(WireSnapshot.self, from: data)
         approvalIDs = Dictionary(wire.approvals.map { ($0.taskID, $0.approvalID) }, uniquingKeysWith: { _, new in new })
         return try Self.decoder.decode(PocketSnapshot.self, from: data)
@@ -60,10 +61,14 @@ public actor PocketHTTPDataSource: PocketDataSource {
         return Self.task(from: reply.task, channel: .iMessage)
     }
 
+    public func retryQueued() async throws {
+        _ = try await request("POST", "api/devices/retry")
+    }
+
     // MARK: - Transport
 
     private func request(_ method: String, _ path: String, body: Data? = nil) async throws -> Data {
-        var req = URLRequest(url: baseURL.appendingPathComponent(path), timeoutInterval: 10)
+        var req = URLRequest(url: baseURL.appendingPathComponent(path), timeoutInterval: method == "GET" ? 12 : 90)
         req.httpMethod = method
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         if let body {
@@ -78,6 +83,7 @@ public actor PocketHTTPDataSource: PocketDataSource {
             throw PocketDataError.offline
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 401 { throw PocketDataError.notAllowed("Revisa la clave de acceso en Ajustes.") }
         guard (200..<300).contains(status) else { throw PocketHTTPError.status(status) }
         return data
     }

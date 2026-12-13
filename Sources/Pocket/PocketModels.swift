@@ -31,6 +31,24 @@ public enum PocketActionKind: String, Codable, CaseIterable, Sendable {
     case githubRepos = "github_repos"
     case githubIssues = "github_issues"
     case githubCreateIssue = "github_create_issue"
+    case systemHealth = "system_health"
+    case hubDiscover = "hub_discover"
+    case weather = "weather"
+    case webFetch = "web_fetch"
+    case fxRate = "fx_rate"
+    case reminderAdd = "reminder_add"
+    case reminderList = "reminder_list"
+    case githubPublicRepo = "github_public_repo"
+    case heartbeatSchedule = "heartbeat_schedule"
+    case heartbeatList = "heartbeat_list"
+    case heartbeatCancel = "heartbeat_cancel"
+    case subagentSpawn = "subagent_spawn"
+    case subagentList = "subagent_list"
+    case consoleSpawn = "console_spawn"
+    case consoleList = "console_list"
+    case consoleCapture = "console_capture"
+    case consoleSend = "console_send"
+    case chatReply = "chat_reply"
     case agentTask = "agent_task"
 
     public var title: String {
@@ -44,6 +62,24 @@ public enum PocketActionKind: String, Codable, CaseIterable, Sendable {
         case .githubRepos: return "Ver tus repos de GitHub"
         case .githubIssues: return "Ver issues de GitHub"
         case .githubCreateIssue: return "Crear un issue en GitHub"
+        case .systemHealth: return "Revisar salud del equipo (RAM/CPU)"
+        case .hubDiscover: return "Ver servidores y tools del PocketMCP Hub"
+        case .weather: return "Consultar el clima en vivo"
+        case .webFetch: return "Leer una página web pública"
+        case .fxRate: return "Consultar tipo de cambio"
+        case .reminderAdd: return "Crear un recordatorio"
+        case .reminderList: return "Ver tus recordatorios"
+        case .githubPublicRepo: return "Inspeccionar repo público de GitHub"
+        case .heartbeatSchedule: return "Programar tarea / heartbeat periódico"
+        case .heartbeatList: return "Ver tareas programadas (heartbeat)"
+        case .heartbeatCancel: return "Cancelar tarea programada (heartbeat)"
+        case .subagentSpawn: return "Lanzar sub-agente autónomo en 2º plano"
+        case .subagentList: return "Ver sub-agentes activos y resultados"
+        case .consoleSpawn: return "Abrir consola CLI (agy/claude/codex/opencode)"
+        case .consoleList: return "Ver consolas CLI activas y disponibles"
+        case .consoleCapture: return "Leer pantalla de consola activa"
+        case .consoleSend: return "Enviar texto a una consola activa"
+        case .chatReply: return "Respuesta del agente"
         case .agentTask: return "Ejecutar agente autónomo en sandbox"
         }
     }
@@ -71,6 +107,7 @@ public enum PocketActionKind: String, Codable, CaseIterable, Sendable {
             return ["Solo crea un issue con tu aprobación", "No hace push, merge ni borra nada"]
         case .agentTask:
             return ["Corre aislado dentro del workspace del sandbox", "No recibe tus API keys ni puede usar sudo"]
+        default: return []
         }
     }
 
@@ -85,7 +122,16 @@ public enum PocketActionKind: String, Codable, CaseIterable, Sendable {
         case .githubRepos: return "chevron.left.forwardslash.chevron.right"
         case .githubIssues: return "exclamationmark.circle"
         case .githubCreateIssue: return "plus.circle"
-        case .agentTask: return "terminal"
+        case .reminderAdd, .reminderList: return "checklist"
+        case .weather: return "cloud.sun"
+        case .systemHealth: return "waveform.path.ecg"
+        case .fxRate: return "dollarsign.circle"
+        case .heartbeatList, .heartbeatCancel, .heartbeatSchedule: return "clock"
+        case .chatReply: return "message"
+        case .githubPublicRepo, .webFetch: return "globe"
+        case .hubDiscover: return "network"
+        case .subagentList, .subagentSpawn: return "person.2"
+        case .agentTask, .consoleList, .consoleCapture, .consoleSend, .consoleSpawn: return "terminal"
         }
     }
 }
@@ -105,6 +151,7 @@ public struct PocketAction: Codable, Hashable, Sendable {
 public struct PocketEvidence: Codable, Hashable, Sendable {
     public var summary: String
     public var recordedAt: Date
+    public var simulated: Bool?
     public var receiptCode: String
 
     public init(summary: String, recordedAt: Date, receiptCode: String) {
@@ -125,6 +172,7 @@ public struct PocketTask: Identifiable, Codable, Hashable, Sendable {
     public var updatedAt: Date
     public var evidence: PocketEvidence?
     /// Shown when the task was denied or failed.
+    public var queued: Bool?
     public var note: String?
 
     public init(id: String, request: String, channel: PocketChannel, status: PocketTaskStatus,
@@ -218,6 +266,7 @@ public struct PocketSnapshot: Codable, Sendable {
     public var messaging: PocketIntegrationState
     public var planner: PocketIntegrationState
     /// True whenever any of the above is fixture data.
+    public var plannerName: String?
     public var isDemoData: Bool
 
     public init(ownerName: String, pocketNumberLabel: String, tasks: [PocketTask], devices: [PocketDevice],

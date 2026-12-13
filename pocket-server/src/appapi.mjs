@@ -34,7 +34,8 @@ export function appSnapshot(service, { userId, ownerName = "Daniel", numberLabel
       deviceID: t.deviceId,
       createdAt: iso(t.createdAt),
       updatedAt: iso(t.steps.at(-1)?.at ?? t.createdAt),
-      evidence: t.evidence ? { summary: t.evidence.summary, recordedAt: t.evidence.recordedAt, receiptCode: t.evidence.receiptCode } : null,
+      evidence: t.evidence ? { simulated: t.evidence.simulated, summary: t.evidence.summary, recordedAt: t.evidence.recordedAt, receiptCode: t.evidence.receiptCode } : null,
+      queued: t.status === STATUS.queued,
       note: t.reason,
     })),
     devices: ownedDevices.map((d) => ({
@@ -56,6 +57,7 @@ export function appSnapshot(service, { userId, ownerName = "Daniel", numberLabel
     subagents: pocketHub?.subagents ? pocketHub.subagents.status() : null,
     consoles: pocketHub?.consoles ? pocketHub.consoles.statusSync() : null,
     messaging: service.sender?.constructor?.name === "LinqSender" ? "live" : "simulated",
+    plannerName: service.planner?.providerName ?? null,
     planner: service.planner?.constructor?.name === "NebiusPlanner" ? "live" : "simulated",
     isDemoData: !(service.sender?.constructor?.name === "LinqSender" || [...service.devices.values()].some((d) => d.kind !== "simulated")),
   };

@@ -15,7 +15,38 @@ struct LinuxCheck {
             print("FAIL set ISYPOCKET_SERVER and ISYPOCKET_TOKEN"); exit(1)
         }
 
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let local = PocketLocalDataSource(file: file)
+        let note = try await local.submit(request: "Nota: Comprar café")
+        check(note.status == .awaitingApproval && note.evidence == nil, "local note requires approval")
+        let saved = try await local.decide(taskID: note.id, approve: true)
+        check(saved.displayStatus == .completed, "local receipt")
+        do {
+            _ = try await local.decide(taskID: note.id, approve: true)
+            check(false, "local duplicate")
+        } catch PocketDataError.expired {}
+        let reminder = try await local.submit(request: "Recuérdame llamar")
+        _ = try await local.decide(taskID: reminder.id, approve: true)
+        let rejected = try await local.submit(request: "Nota: descartar")
+        _ = try await local.decide(taskID: rejected.id, approve: false)
+        let reopened = PocketLocalDataSource(file: file)
+        for (query, expected) in [("Ver mis notas", "Comprar café"), ("¿Qué tengo pendiente?", "llamar")] {
+            let task = try await reopened.submit(request: query)
+            let result = try await reopened.decide(taskID: task.id, approve: true)
+            check(result.evidence?.summary == expected, "persistent \(query)")
+        }
+        let expires = try await reopened.submit(request: "Nota: vence")
+        let later = PocketLocalDataSource(file: file, now: { Date().addingTimeInterval(301) })
+        let expired = try await later.load()
+        check(expired.approvals.isEmpty && expired.tasks.last?.status == .denied, "expired approval")
+        do {
+            _ = try await later.decide(taskID: expires.id, approve: true)
+            check(false, "expired local decision")
+        } catch PocketDataError.expired {}
+
         let first = try await source.load()
+        check(first.devices.first?.allowedActions.count == 27, "full server catalog decodes")
         check(first.isDemoData, "snapshot decodes and is marked demo")
         check(first.devices.first?.connection == .simulated, "device is simulated")
 

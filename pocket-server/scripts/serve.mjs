@@ -257,7 +257,10 @@ const server = createPocketServer({
   webhookSecret,
   appToken,
   ownerId: "demo-user",
-  profile: { ownerName: "Daniel" },
+  profile: {
+    ownerName: env.POCKET_OWNER_NAME || "Daniel",
+    numberLabel: wantsLinq ? env.POCKET_LINQ_NUMBER || "Número pendiente de configurar" : "Número de demo",
+  },
   trackUser: mockOnly ? null : trackShipmasUser,
   publicSandbox,
   publicProxySecret,
