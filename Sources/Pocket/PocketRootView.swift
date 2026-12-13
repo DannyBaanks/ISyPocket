@@ -44,9 +44,15 @@ public struct PocketRootView: View {
             guard phase == .active else { return }
             repeat {
                 await store.refresh()
-                if !store.isRemote && !store.isLocal { return }
+                if !store.isRemote { return }
                 try? await Task.sleep(nanoseconds: 8_000_000_000)
             } while !Task.isCancelled
+        }
+        .task(id: store.snapshot?.approvals.map(\.expiresAt).min()) {
+            guard store.isLocal, let expiry = store.snapshot?.approvals.map(\.expiresAt).min() else { return }
+            let delay = min(300, max(0, expiry.timeIntervalSinceNow))
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            if !Task.isCancelled { await store.refresh() }
         }
         .alert("No se pudo completar", isPresented: Binding(
             get: { store.lastError != nil },

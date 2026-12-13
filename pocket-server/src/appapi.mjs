@@ -17,6 +17,8 @@ const APP_STATUS = {
 
 export function appSnapshot(service, { userId, ownerName = "Daniel", numberLabel = "Número de demo" }) {
   const tasks = [...service.tasks.values()].filter((t) => t.ownerId === userId);
+  const now = service.now();
+  const expired = (task) => task.status === STATUS.awaiting && task.approval?.expiresAt <= now;
   const deviceIds = new Set(tasks.map((t) => t.deviceId));
   for (const id of service.identities.values()) if (id.userId === userId) deviceIds.add(id.deviceId);
   const ownedDevices = [...deviceIds].map((id) => service.devices.get(id)).filter((d) => d && d.owner === userId);
@@ -29,14 +31,14 @@ export function appSnapshot(service, { userId, ownerName = "Daniel", numberLabel
       id: t.id,
       request: t.request,
       channel: t.channel === "app" ? "app" : "iMessage",
-      status: APP_STATUS[t.status] ?? "unknown",
+      status: expired(t) ? "denied" : APP_STATUS[t.status] ?? "unknown",
       action: t.action ? { kind: t.action.kind, detail: t.action.detail } : null,
       deviceID: t.deviceId,
       createdAt: iso(t.createdAt),
       updatedAt: iso(t.steps.at(-1)?.at ?? t.createdAt),
       evidence: t.evidence ? { simulated: t.evidence.simulated, summary: t.evidence.summary, recordedAt: t.evidence.recordedAt, receiptCode: t.evidence.receiptCode } : null,
       queued: t.status === STATUS.queued,
-      note: t.reason,
+      note: expired(t) ? "El permiso venció." : t.reason,
     })),
     devices: ownedDevices.map((d) => ({
       id: d.id,
@@ -46,7 +48,7 @@ export function appSnapshot(service, { userId, ownerName = "Daniel", numberLabel
       lastSeen: d.online ? iso(service.now()) : null,
       allowedActions: Object.keys(CATALOG),
     })),
-    approvals: tasks.filter((t) => t.status === STATUS.awaiting && t.approval && !t.approval.used).map((t) => ({
+    approvals: tasks.filter((t) => t.status === STATUS.awaiting && t.approval && !t.approval.used && !expired(t)).map((t) => ({
       taskID: t.id,
       requestedBy: t.channel === "app" ? "Tú, desde la app" : "Tú, por iMessage",
       expiresAt: iso(t.approval.expiresAt),

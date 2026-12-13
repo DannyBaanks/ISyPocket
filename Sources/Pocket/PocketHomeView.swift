@@ -21,9 +21,9 @@ public struct PocketHomeView: View {
                     ("Resume mi actividad", "text.alignleft")]
         }
         return [
-        ("Prepara una nota de prueba", "note.text"),
-        ("Abre mi pantalla de demo", "rectangle.on.rectangle"),
-        ("¿Qué tengo pendiente?", "text.alignleft"),
+            ("Prepara una nota de prueba", "note.text"),
+            ("Ver mis recordatorios", "checklist"),
+            ("Revisa el espacio en disco", "internaldrive"),
         ]
     }
 

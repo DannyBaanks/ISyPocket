@@ -1,4 +1,5 @@
 import SwiftUI
+import CryptoKit
 
 public struct PocketActivityView: View {
     @ObservedObject var store: PocketStore
@@ -122,11 +123,24 @@ public struct PocketReceiptView: View {
                         Label("Resultado simulado", systemImage: "theatermasks")
                             .foregroundStyle(PocketPalette.attention)
                     }
+                    if let json = receiptJSON(task) {
+                        let digest = SHA256.hash(data: Data(json.utf8)).map { String(format: "%02x", $0) }.joined()
+                        DisclosureGroup("Verificar recibo") {
+                            VStack(alignment: .leading, spacing: PocketSpace.s) {
+                                Text("SHA-256").font(PocketFont.caption)
+                                Text(digest).font(PocketFont.mono).textSelection(.enabled)
+                                Text("El JSON incluye el resultado de la acción. Compara su SHA-256 con esta huella.")
+                                    .font(PocketFont.caption)
+                                ShareLink(item: json) {
+                                    Label("Compartir JSON", systemImage: "square.and.arrow.up")
+                                }
+                            }
+                        }
+                    }
                     ShareLink(item: evidence.receiptCode) {
                         Label("Compartir código", systemImage: "square.and.arrow.up")
                     }
-                        .font(PocketFont.caption)
-                        .foregroundStyle(PocketPalette.textSecondary)
+                    .font(PocketFont.caption)
                 }
                 .foregroundStyle(PocketPalette.textPrimary)
             }
@@ -138,6 +152,22 @@ public struct PocketReceiptView: View {
                     .foregroundStyle(PocketPalette.textPrimary)
             }
         }
+    }
+
+    private func receiptJSON(_ task: PocketTask) -> String? {
+        guard let evidence = task.evidence else { return nil }
+        struct Receipt: Encodable {
+            let id: String
+            let action: PocketActionKind?
+            let channel: PocketChannel
+            let evidence: PocketEvidence
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        encoder.dateEncodingStrategy = .millisecondsSince1970
+        let receipt = Receipt(id: task.id, action: task.action?.kind, channel: task.channel, evidence: evidence)
+        guard let data = try? encoder.encode(receipt) else { return nil }
+        return String(decoding: data, as: UTF8.self)
     }
 
     struct Step {

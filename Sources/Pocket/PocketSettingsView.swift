@@ -53,7 +53,7 @@ public struct PocketSettingsView: View {
                     }
                 }
                 Section("Acerca de") {
-                    LabeledContent("Versión", value: "0.1 · Merry Shipmas")
+                    LabeledContent("Versión", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "ISyPocket")
                     LabeledContent("Basada en", value: "iSyCode Móvil (MIT)")
                 }
             }

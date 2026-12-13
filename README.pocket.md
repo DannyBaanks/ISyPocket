@@ -6,13 +6,15 @@
 
 > La galería y la vista previa de esta guía usan datos de demostración. Consulta [la portada de ISyPocket](README.md) para el sitio público y las integraciones.
 
+[Guía de instalación, notas locales y conexión al servidor](pocket-app/GUIA.md)
+
 ![Galería](docs/pocket/screenshots/gallery.png)
 
 ## Dónde está / Where things are
 
 | Ruta | Qué es |
 |---|---|
-| `Sources/Pocket/` | Interfaz SwiftUI de ISyPocket: tokens, modelos, datos de demo, 5 pantallas y recibos |
+| `Sources/Pocket/` | Interfaz SwiftUI de ISyPocket: almacenamiento local, conexión HTTPS, 5 pantallas y recibos |
 | `pocket-app/` | App ISyPocket independiente, compilable desde Linux con xtool (`Sources/ISyPocketUI` es un enlace a `Sources/Pocket`) |
 | `App/IysCodeMovilApp.swift` | App completa: abre ISyPocket; Ajustes → *Modo avanzado* abre las herramientas de iSyCode |
 | `preview/` | Espejo web de las pantallas con los mismos tokens y fixtures, para capturas en Linux |

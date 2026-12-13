@@ -306,7 +306,7 @@ export class TaskService {
     if (task.approval.id !== approvalId) throw new TaskError("bad_approval", "Approval does not match");
     task.approval.used = true;
 
-    if (this.now() > task.approval.expiresAt) {
+    if (this.now() >= task.approval.expiresAt) {
       task.reason = "El permiso venció antes de que lo aprobaras.";
       this.#step(task, STATUS.denied);
       this.audit("approval_expired", { taskId });
