@@ -6,7 +6,7 @@ import {
   Cpu,
   Lock,
   Moon,
-  Send,
+  RotateCcw,
   Server,
   ShieldCheck,
   Sun,
@@ -50,6 +50,7 @@ export default function App() {
   const [scenarioId, setScenarioId] = useState("write-note");
   const [stageIndex, setStageIndex] = useState(3);
   const [pulseNonce, setPulseNonce] = useState(0);
+  const [isReplaying, setIsReplaying] = useState(false);
   const [providerId, setProviderId] = useState("adaption");
   const [screenId, setScreenId] = useState("home");
   const [catalogFilter, setCatalogFilter] = useState("all");
@@ -101,12 +102,16 @@ export default function App() {
     setPulseNonce((n) => n + 1);
   };
 
-  // Step through the 4 stages smoothly when user fires a pulse
+  // Step through the 4 stages smoothly when user selects or replays a scenario
   useEffect(() => {
     if (pulseNonce === 0) return undefined;
+    setIsReplaying(true);
     const t1 = setTimeout(() => setStageIndex(1), 520);
     const t2 = setTimeout(() => setStageIndex(2), 1120);
-    const t3 = setTimeout(() => setStageIndex(3), 1780);
+    const t3 = setTimeout(() => {
+      setStageIndex(3);
+      setIsReplaying(false);
+    }, 1780);
     return () => {
       clearTimeout(t1);
       clearTimeout(t2);
@@ -169,7 +174,7 @@ export default function App() {
                 <div className="sim-panel">
                   <div className="sim-panel-head">
                     <span className="sim-panel-title">Simulador en vivo en la escena 3D</span>
-                    <span className="sim-hint">Arrastra el modelo 3D para rotar</span>
+                    <span className="sim-hint">Corre al elegir · Arrastra el 3D</span>
                   </div>
 
                   <div className="scenario-buttons" role="group" aria-label="Escenarios de prueba">
@@ -206,9 +211,10 @@ export default function App() {
                       type="button"
                       className="fire-btn"
                       onClick={() => triggerScenario(scenarioId)}
+                      aria-label="Repetir animación del flujo en la escena 3D"
                     >
-                      <Send size={15} />
-                      <span>Disparar pulso por el pipeline</span>
+                      <RotateCcw size={15} />
+                      <span>{isReplaying ? `Reproduciendo 0${stageIndex + 1}/04…` : "Repetir"}</span>
                     </button>
                     <span className="mono" style={{ fontSize: "0.8rem", color: "var(--ink-muted)" }}>
                       {scenario.outcome === "denied"
