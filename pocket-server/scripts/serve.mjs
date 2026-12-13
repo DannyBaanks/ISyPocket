@@ -203,6 +203,7 @@ service = new TaskService({
   chatResponder,
   autoApproveReads,
   rateLimit: { max: 20, windowMs: 60_000 },
+  maxEventAgeMs: 120_000,
 });
 
 // Attach Heartbeat, Sub-Agents, and Console Orchestrator into PocketMCP Hub

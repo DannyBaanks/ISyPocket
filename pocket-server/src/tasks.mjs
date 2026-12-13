@@ -24,10 +24,11 @@ export class TaskError extends Error {
 }
 
 export class TaskService {
-  constructor({ identities, devices, planner, sender, vault = null, chatResponder = null, now = () => Date.now(), approvalTtlMs = 5 * 60_000, rateLimit = { max: 5, windowMs: 60_000 }, maxEvents = 5000, autoApproveReads = false }) {
-    Object.assign(this, { identities, devices, planner, sender, vault, chatResponder, now, approvalTtlMs, rateLimit, maxEvents, autoApproveReads });
+  constructor({ identities, devices, planner, sender, vault = null, chatResponder = null, now = () => Date.now(), approvalTtlMs = 5 * 60_000, rateLimit = { max: 5, windowMs: 60_000 }, maxEvents = 5000, autoApproveReads = false, maxEventAgeMs = null }) {
+    Object.assign(this, { identities, devices, planner, sender, vault, chatResponder, now, approvalTtlMs, rateLimit, maxEvents, autoApproveReads, maxEventAgeMs });
     this.tasks = new Map();
     this.seenEvents = new Map(); // eventId -> result
+    this.inFlightEvents = new Map(); // eventId -> Promise<result>
     this.recent = new Map(); // sender -> [timestamps]
     this.pendingUnlocks = new Map(); // userId -> { id, expiresAt, chatId }
     this.lastChatByUser = new Map(); // userId -> last known chatId (for proactive heartbeat/subagent pushes)
@@ -52,17 +53,37 @@ export class TaskService {
     this.log.push({ at: new Date(this.now()).toISOString(), type, ...fields });
   }
 
-  /** Handle a parsed inbound message. Idempotent per eventId. */
+  /** Handle a parsed inbound message. Idempotent per eventId (including concurrent in-flight retries). */
   async handleInbound(msg) {
     if (!msg?.eventId) throw new TaskError("bad_event", "Event without id");
     if (this.seenEvents.has(msg.eventId)) {
       this.audit("duplicate_event", { eventId: msg.eventId });
       return { duplicate: true, ...this.seenEvents.get(msg.eventId) };
     }
-    const result = await this.#handleNew(msg);
-    this.seenEvents.set(msg.eventId, result);
-    if (this.seenEvents.size > this.maxEvents) this.seenEvents.delete(this.seenEvents.keys().next().value);
-    return result;
+    if (this.inFlightEvents.has(msg.eventId)) {
+      this.audit("duplicate_inflight_event", { eventId: msg.eventId });
+      const res = await this.inFlightEvents.get(msg.eventId);
+      return { duplicate: true, ...res };
+    }
+    if (this.maxEventAgeMs && msg.createdAt) {
+      const createdMs = Date.parse(msg.createdAt);
+      if (Number.isFinite(createdMs) && this.now() - createdMs > this.maxEventAgeMs) {
+        const staleRes = { outcome: "stale_ignored" };
+        this.seenEvents.set(msg.eventId, staleRes);
+        this.audit("stale_event_ignored", { eventId: msg.eventId });
+        return staleRes;
+      }
+    }
+    const work = this.#handleNew(msg);
+    this.inFlightEvents.set(msg.eventId, work);
+    try {
+      const result = await work;
+      this.seenEvents.set(msg.eventId, result);
+      if (this.seenEvents.size > this.maxEvents) this.seenEvents.delete(this.seenEvents.keys().next().value);
+      return result;
+    } finally {
+      this.inFlightEvents.delete(msg.eventId);
+    }
   }
 
   async #handleNew(msg) {

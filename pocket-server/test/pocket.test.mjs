@@ -1235,3 +1235,38 @@ test("NebiusPlanner anti-hallucination guard rejects invented console_capture, r
   assert.ok(!readMsg.includes(".."), `reply should not contain double periods: ${readMsg}`);
   assert.match(readMsg, /Recibo DEMO-/);
 });
+
+test("TaskService deduplicates concurrent in-flight webhook retries and ignores stale replayed events", async () => {
+  const dev = new SimulatedDevice({ id: "dev-1", owner: "user-1" });
+  const sender = new RecordingSender();
+  let planCalls = 0;
+  const slowPlanner = {
+    async plan() {
+      planCalls += 1;
+      await new Promise((r) => setTimeout(r, 30));
+      return { kind: "summarize_activity", detail: "Resumen de hoy" };
+    },
+  };
+  const service = new TaskService({
+    identities: new Map([[OWNER, { userId: "user-1", deviceId: "dev-1" }]]),
+    devices: new Map([["dev-1", dev]]),
+    planner: slowPlanner,
+    sender,
+    autoApproveReads: true,
+    now: () => T0,
+    maxEventAgeMs: 120_000,
+  });
+
+  const ev = parseInbound(inbound("Resume mi actividad", { eventId: "inflight-1" }));
+  ev.createdAt = new Date(T0 - 5_000).toISOString();
+  const [a, b] = await Promise.all([service.handleInbound(ev), service.handleInbound(ev)]);
+  assert.equal(planCalls, 1, "concurrent duplicate retry must not re-run planner");
+  assert.equal(sender.sent.length, 1, "must only send one reply");
+  assert.equal(Boolean(a.duplicate || b.duplicate), true);
+
+  const staleEv = parseInbound(inbound("Mensaje viejo", { eventId: "stale-1" }));
+  staleEv.createdAt = new Date(T0 - 5 * 60_000).toISOString();
+  const rStale = await service.handleInbound(staleEv);
+  assert.equal(rStale.outcome, "stale_ignored");
+  assert.equal(sender.sent.length, 1, "stale replayed webhook must not spam iMessage");
+});
