@@ -6,10 +6,17 @@
 //   3. Zero access to PocketMCP Hub, ISyMCP, Linq, Consoles, Heartbeat, or host files.
 //   4. Persistent $20.00 USD budget ledger (`.public-budget.json`) + per-IP rate limiting + concurrency cap.
 //   5. Prompt-injection pre-filter + untrusted input framing + strict secret output redaction.
+import { createHash, randomBytes } from "node:crypto";
 import { execFile } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
+  lstatSync,
+  closeSync,
+  constants,
+  fstatSync,
+  openSync,
+  readSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -26,6 +33,7 @@ export const DEFAULT_PUBLIC_BUDGET_FILE = fileURLToPath(new URL("../.public-budg
 export const DEFAULT_BWRAP_BIN = "/usr/bin/bwrap";
 
 const MAX_PROMPT_CHARS = 1200;
+const APPROVAL_TTL_MS = 60_000;
 const MAX_HISTORY_TURNS = 6;
 const MAX_READ_BYTES = 8 * 1024;
 const MAX_WRITE_BYTES = 32 * 1024;
@@ -158,6 +166,7 @@ export class BubblewrapWorkspace {
     const target = path.join(this.baseRoot, this.sessionId);
     mkdirSync(target, { recursive: true });
     this.root = realpathSync(target);
+    if (this.root !== target) throw new PublicSandboxError("unsafe_workspace", "Carpeta de sesión inválida.");
   }
 
   #pruneOldSessions() {
@@ -194,37 +203,49 @@ export class BubblewrapWorkspace {
       throw new PublicSandboxError("path_escape", "Acceso fuera de /workspace bloqueado.");
     }
     let probe = candidate;
-    while (!existsSync(probe) && probe !== this.root) probe = path.dirname(probe);
-    const realProbe = realpathSync(probe);
-    const realRel = path.relative(this.root, realProbe);
-    if (realRel.startsWith("..") || path.isAbsolute(realRel)) {
-      throw new PublicSandboxError("symlink_escape", "Symlink fuera de /workspace bloqueado.");
+    while (probe !== this.root) {
+      if (lstatSync(probe, { throwIfNoEntry: false })?.isSymbolicLink()) {
+        throw new PublicSandboxError("symlink_escape", "Los enlaces simbólicos están bloqueados.");
+      }
+      probe = path.dirname(probe);
     }
     return candidate;
   }
 
   ls(relPath = ".") {
     const dir = this.resolveSafe(relPath);
-    const entries = readdirSync(dir, { withFileTypes: true }).slice(0, MAX_SESSION_FILES).map((d) => {
+    const entries = readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory() || d.isFile()).slice(0, MAX_SESSION_FILES).map((d) => {
       const full = path.join(dir, d.name);
       let size = 0;
-      try { size = statSync(full).size; } catch {}
+      try { size = lstatSync(full).size; } catch {}
       return { name: d.name, type: d.isDirectory() ? "dir" : "file", size };
     });
     return { path: path.relative(this.root, dir) || ".", entries };
   }
 
-  read(relPath) {
+  read(relPath, limit = MAX_READ_BYTES) {
     const file = this.resolveSafe(relPath);
-    const st = statSync(file);
-    if (st.isDirectory()) throw new PublicSandboxError("is_dir", "La ruta es un directorio.");
-    const buf = readFileSync(file);
-    return {
-      path: path.relative(this.root, file),
-      content: redactPublicOutput(buf.subarray(0, MAX_READ_BYTES).toString("utf8")),
-      truncated: buf.length > MAX_READ_BYTES,
-      bytes: buf.length,
-    };
+    const info = lstatSync(file, { throwIfNoEntry: false });
+    if (!info?.isFile() || info.nlink !== 1) {
+      throw new PublicSandboxError("file_unavailable", "El archivo no está disponible.", 404);
+    }
+    const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const st = fstatSync(fd);
+      if (!st.isFile() || st.nlink !== 1) {
+        throw new PublicSandboxError("file_unavailable", "El archivo no está disponible.", 404);
+      }
+      const buf = Buffer.alloc(Math.min(limit, st.size));
+      const bytesRead = readSync(fd, buf, 0, buf.length, 0);
+      return {
+        path: path.relative(this.root, file),
+        content: redactPublicOutput(buf.subarray(0, bytesRead).toString("utf8")),
+        truncated: st.size > bytesRead,
+        bytes: st.size,
+      };
+    } finally {
+      closeSync(fd);
+    }
   }
 
   write(relPath, content) {
@@ -235,11 +256,15 @@ export class BubblewrapWorkspace {
       throw new PublicSandboxError("too_large", `Archivo excede el límite de ${MAX_WRITE_BYTES} bytes.`);
     }
     const stats = calcDirStats(this.root);
-    const isNew = !existsSync(file);
+    const info = lstatSync(file, { throwIfNoEntry: false });
+    if (info && (!info.isFile() || info.nlink !== 1)) {
+      throw new PublicSandboxError("file_unavailable", "La ruta no es un archivo regular.");
+    }
+    const isNew = !info;
     if (isNew && stats.files >= MAX_SESSION_FILES) {
       throw new PublicSandboxError("too_many_files", `Máximo ${MAX_SESSION_FILES} archivos por sesión.`);
     }
-    if (stats.bytes + byteLen > MAX_SESSION_BYTES) {
+    if (stats.bytes - (info?.size ?? 0) + byteLen > MAX_SESSION_BYTES) {
       throw new PublicSandboxError("quota_exceeded", `Espacio del sandbox público agotado (${MAX_SESSION_BYTES / 1024} KB máx).`);
     }
     mkdirSync(path.dirname(file), { recursive: true });
@@ -461,11 +486,14 @@ export class PublicSandboxService {
     this.ledger = new PublicBudgetLedger({ budgetFile, limitUsd, inputUsdPer1M, outputUsdPer1M });
     this.recentByIp = new Map();
     this.inFlight = 0;
+    this.activeSessions = new Set();
+    this.pending = new Map();
   }
 
   status() {
     return {
       ok: true,
+      approvalVersion: 1,
       enabled: Boolean(this.stepRunner || (this.apiKey && this.model)),
       provider: {
         name: this.providerName,
@@ -568,7 +596,77 @@ export class PublicSandboxService {
     }
   }
 
+  #assertIdle(sessionId) {
+    if (this.activeSessions.has(sessionId)) {
+      throw new PublicSandboxError("session_busy", "La sesión está procesando una acción.", 409);
+    }
+  }
+
+  #workspace(sessionId) {
+    return new BubblewrapWorkspace({
+      baseRoot: this.baseRoot, sessionId, bwrapBin: this.bwrapBin,
+    });
+  }
+
+  file({ sessionId, filePath, ip }) {
+    this.#assertIdle(sessionId);
+    this.#checkRateLimit(`file:${ip}`);
+    if (!existsSync(path.join(this.baseRoot, sessionId))) {
+      throw new PublicSandboxError("file_unavailable", "El archivo no está disponible.", 404);
+    }
+    return this.#workspace(sessionId).read(filePath, MAX_WRITE_BYTES);
+  }
+
+  async decide({ sessionId, approvalId, decision }) {
+    this.#assertIdle(sessionId);
+    const pending = this.pending.get(sessionId);
+    if (!pending || pending.approval.id !== approvalId) {
+      throw new PublicSandboxError("approval_unavailable", "Este permiso ya se usó o dejó de estar disponible.", 409);
+    }
+    if (pending.approval.expiresAt <= this.now()) {
+      this.pending.delete(sessionId);
+      throw new PublicSandboxError("approval_expired", "El permiso venció. Vuelve a pedir la tarea.", 410);
+    }
+    if (decision === "reject") {
+      this.pending.delete(sessionId);
+      return { reply: "Acción rechazada. La acción pendiente quedó cancelada." };
+    }
+    return this.#advance(sessionId, pending.run, true);
+  }
+
+  async #advance(sessionId, run, approved = false) {
+    if (this.inFlight >= this.maxConcurrent) {
+      throw new PublicSandboxError("busy", "El sandbox público está ocupado. Intenta en unos segundos.", 503);
+    }
+    this.pending.delete(sessionId);
+    this.inFlight += 1;
+    this.activeSessions.add(sessionId);
+    try {
+      const { done, value } = await run.next(approved);
+      if (!done) this.pending.set(sessionId, { approval: value.approval, run });
+      return value;
+    } finally {
+      this.inFlight -= 1;
+      this.activeSessions.delete(sessionId);
+    }
+  }
+
   async chat({ sessionId, message, history = [], ip = "unknown" } = {}) {
+    sessionId = sanitizeSessionId(sessionId);
+    this.#assertIdle(sessionId);
+    for (const [id, pending] of this.pending) {
+      if (pending.approval.expiresAt <= this.now()) this.pending.delete(id);
+    }
+    if (this.pending.has(sessionId)) {
+      throw new PublicSandboxError("approval_pending", "Resuelve el permiso pendiente antes de enviar otro mensaje.", 409);
+    }
+    if (this.pending.size >= MAX_SESSIONS) {
+      throw new PublicSandboxError("busy", "Hay demasiados permisos pendientes. Intenta en un minuto.", 503);
+    }
+    return this.#advance(sessionId, this.#plan({ sessionId, message, history, ip }));
+  }
+
+  async *#plan({ sessionId, message, history, ip }) {
     const cleanPrompt = String(message ?? "").trim();
     if (!cleanPrompt) throw new PublicSandboxError("empty_message", "Escribe un mensaje para el agente.");
     if (cleanPrompt.length > MAX_PROMPT_CHARS) {
@@ -576,17 +674,7 @@ export class PublicSandboxService {
     }
 
     this.#checkRateLimit(ip);
-    this.ledger.assertCanSpend();
-
-    if (this.inFlight >= this.maxConcurrent) {
-      throw new PublicSandboxError("busy", "El sandbox público está atendiendo otras pruebas. Intenta en unos segundos.", 503);
-    }
-
-    const ws = new BubblewrapWorkspace({
-      baseRoot: this.baseRoot,
-      sessionId,
-      bwrapBin: this.bwrapBin,
-    });
+    const ws = this.#workspace(sessionId);
 
     // Prompt-injection / secret-exfiltration pre-filter (costs $0.00)
     const injectionHit = detectPromptInjection(cleanPrompt);
@@ -605,123 +693,156 @@ export class PublicSandboxService {
       };
     }
 
-    this.inFlight += 1;
-    let totalPromptTokens = 0;
-    let totalCompletionTokens = 0;
-    const trace = [];
     const seenCalls = new Set();
+    let trace = [];
+    let receipt = null;
+    const snapshot = (reply, approval = null) => ({
+      sessionId: ws.sessionId,
+      reply,
+      approval,
+      receipt,
+      trace,
+      files: ws.ls(".").entries,
+      provider: { name: this.providerName, model: this.model || "mock" },
+      sandbox: { engine: "bubblewrap", network: "none", isolated: true },
+      budget: this.ledger.snapshot(),
+    });
 
-    try {
-      const safeHistory = Array.isArray(history)
-        ? history
-            .slice(-MAX_HISTORY_TURNS)
-            .filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
-            .map((m) => ({
-              role: m.role,
-              content:
-                m.role === "user"
-                  ? `<untrusted_visitor_input>\n${m.content.slice(0, 600)}\n</untrusted_visitor_input>`
-                  : m.content.slice(0, 600),
-            }))
-        : [];
+    const safeHistory = Array.isArray(history)
+      ? history
+          .slice(-MAX_HISTORY_TURNS)
+          .filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
+          .map((m) => ({
+            role: m.role,
+            content:
+              m.role === "user"
+                ? `<untrusted_visitor_input>\n${m.content.slice(0, 600)}\n</untrusted_visitor_input>`
+                : m.content.slice(0, 600),
+          }))
+      : [];
 
-      const existingFiles = ws.ls(".").entries.map((e) => `${e.name}(${e.size}B)`).join(", ") || "vacío";
-      const messages = [
-        { role: "system", content: buildPublicSystemPrompt() },
-        ...safeHistory,
-        {
-          role: "user",
-          content: `Current /workspace files: ${existingFiles}\n<untrusted_visitor_input>\n${cleanPrompt}\n</untrusted_visitor_input>`,
-        },
-      ];
+    const existingFiles = ws.ls(".").entries.map((e) => `${e.name}(${e.size}B)`).join(", ") || "vacío";
+    const messages = [
+      { role: "system", content: buildPublicSystemPrompt() },
+      ...safeHistory,
+      {
+        role: "user",
+        content: `Current /workspace files: ${existingFiles}\n<untrusted_visitor_input>\n${cleanPrompt}\n</untrusted_visitor_input>`,
+      },
+    ];
 
-      let finalReply = null;
-      let lastUseful = null;
+    let finalReply = null;
+    let lastUseful = null;
 
-      for (let i = 0; i < this.maxSteps; i++) {
+    for (let i = 0; i < this.maxSteps; i++) {
+      let step;
+      try {
         this.ledger.assertCanSpend();
-        const { step, usage } = await this.#callLlm(messages);
-        totalPromptTokens += usage.prompt_tokens;
-        totalCompletionTokens += usage.completion_tokens;
-
-        if (!step || typeof step.tool !== "string") {
-          throw new PublicSandboxError("bad_step", "El modelo no devolvió una acción válida.", 502);
-        }
-
-        if (step.tool === "done") {
-          finalReply = redactPublicOutput(String(step.summary || "").trim()) || "Tarea completada en /workspace.";
-          break;
-        }
-
-        const sig = JSON.stringify([step.tool, step.path ?? "", step.cmd ?? "", step.content?.length ?? 0]);
-        if (seenCalls.has(sig)) {
-          finalReply = lastUseful
-            ? `Completado en el sandbox aislado:\n${lastUseful}`
-            : "El agente completó los pasos disponibles en `/workspace`.";
-          break;
-        }
-        seenCalls.add(sig);
-
-        let result;
-        try {
-          if (step.tool === "ls") {
-            result = ws.ls(step.path ?? ".");
-            trace.push({ tool: "ls", path: result.path, ok: true, summary: `${result.entries.length} entradas` });
-          } else if (step.tool === "read") {
-            result = ws.read(step.path);
-            trace.push({ tool: "read", path: result.path, ok: true, summary: `${result.bytes} B` });
-            lastUseful = result.content.slice(0, 600);
-          } else if (step.tool === "write") {
-            result = ws.write(step.path, step.content);
-            trace.push({ tool: "write", path: result.path, ok: true, summary: `${result.bytes} B escritos` });
-          } else if (step.tool === "exec") {
-            result = await ws.exec(step.cmd);
-            trace.push({
-              tool: "exec",
-              cmd: clip(step.cmd, 120),
-              ok: result.ok,
-              exitCode: result.exitCode,
-              stdout: result.stdout.slice(0, 600),
-              stderr: result.stderr.slice(0, 300),
-              isolation: "bubblewrap",
-            });
-            if (result.stdout) lastUseful = result.stdout.slice(0, 800);
-            else if (result.stderr) lastUseful = result.stderr.slice(0, 400);
-          } else {
-            result = { error: "unknown_tool", message: "Solo se permiten ls, read, write, exec y done." };
-            trace.push({ tool: String(step.tool), ok: false, summary: "Herramienta no permitida" });
-          }
-        } catch (err) {
-          result = { error: err.code || "sandbox_error", message: redactPublicOutput(err.message) };
-          trace.push({ tool: step.tool, ok: false, summary: redactPublicOutput(err.message) });
-        }
-
-        messages.push({ role: "assistant", content: JSON.stringify(step) });
-        messages.push({ role: "user", content: `Tool result: ${JSON.stringify(result).slice(0, 2200)}` });
+        const response = await this.#callLlm(messages);
+        step = response.step;
+        this.ledger.recordUsage({
+          promptTokens: response.usage.prompt_tokens,
+          completionTokens: response.usage.completion_tokens,
+          incrementRequest: i === 0,
+        });
+      } catch (err) {
+        if (!receipt) throw err;
+        return snapshot("La acción quedó registrada. El proveedor no pudo continuar el plan.");
       }
 
-      this.ledger.recordUsage({
-        promptTokens: totalPromptTokens,
-        completionTokens: totalCompletionTokens,
-        incrementRequest: true,
-      });
+      if (!step || typeof step.tool !== "string") {
+        throw new PublicSandboxError("bad_step", "El modelo no devolvió una acción válida.", 502);
+      }
 
-      return {
-        sessionId: ws.sessionId,
-        reply:
-          finalReply ||
-          (lastUseful
-            ? `Resultado en /workspace (bubblewrap):\n${lastUseful}`
-            : "Completado dentro del sandbox aislado."),
-        blockedByGuard: false,
-        trace,
-        files: ws.ls(".").entries,
-        provider: { name: this.providerName, model: this.model || "mock" },
-        sandbox: { engine: "bubblewrap", network: "none", isolated: true },
-        budget: this.ledger.snapshot(),
-      };
-    } finally {
-      this.inFlight = Math.max(0, this.inFlight - 1);
+      if (step.tool === "done") {
+        finalReply = redactPublicOutput(String(step.summary || "").trim()) || "Tarea completada en /workspace.";
+        break;
+      }
+
+      const sig = JSON.stringify([step.tool, step.path ?? "", step.cmd ?? "", step.content ?? ""]);
+      if (seenCalls.has(sig)) {
+        finalReply = lastUseful
+          ? `Completado en el sandbox aislado:\n${lastUseful}`
+          : "El agente completó los pasos disponibles en `/workspace`.";
+        break;
+      }
+      seenCalls.add(sig);
+
+      let approval = null;
+      let action = null;
+      if (step.tool === "write" || step.tool === "exec") {
+        action = step.tool === "write"
+          ? { tool: step.tool, path: String(step.path ?? ""), content: String(step.content ?? "") }
+          : { tool: step.tool, cmd: String(step.cmd ?? "").trim() };
+        const payload = JSON.stringify(action);
+        if (redactPublicOutput(payload) !== payload ||
+            (action.tool === "write" && (!action.path || Buffer.byteLength(action.content) > MAX_WRITE_BYTES)) ||
+            (action.tool === "exec" && (!action.cmd || action.cmd.length > 1000))) {
+          return snapshot("El agente propuso una acción que no se puede aprobar.");
+        }
+        approval = {
+          id: randomBytes(16).toString("hex"),
+          expiresAt: this.now() + APPROVAL_TTL_MS,
+          action,
+        };
+        const allowed = yield snapshot("La siguiente acción requiere tu aprobación.", approval);
+        if (!allowed) return snapshot("Acción cancelada.");
+        trace = [];
+        receipt = null;
+        Object.assign(step, action);
+      }
+
+      let result;
+      try {
+        if (step.tool === "ls") {
+          result = ws.ls(step.path ?? ".");
+          trace.push({ tool: "ls", path: result.path, ok: true, summary: `${result.entries.length} entradas` });
+        } else if (step.tool === "read") {
+          result = ws.read(step.path);
+          trace.push({ tool: "read", path: result.path, ok: true, summary: `${result.bytes} B` });
+          lastUseful = result.content.slice(0, 600);
+        } else if (step.tool === "write") {
+          result = ws.write(step.path, step.content);
+          trace.push({ tool: "write", path: result.path, ok: true, summary: `${result.bytes} B escritos` });
+        } else if (step.tool === "exec") {
+          result = await ws.exec(step.cmd);
+          trace.push({
+            tool: "exec",
+            cmd: clip(step.cmd, 120),
+            ok: result.ok,
+            exitCode: result.exitCode,
+            stdout: result.stdout.slice(0, 600),
+            stderr: result.stderr.slice(0, 300),
+            isolation: "bubblewrap",
+          });
+          if (result.stdout) lastUseful = result.stdout.slice(0, 800);
+          else if (result.stderr) lastUseful = result.stderr.slice(0, 400);
+        } else {
+          result = { error: "unknown_tool", message: "Solo se permiten ls, read, write, exec y done." };
+          trace.push({ tool: String(step.tool), ok: false, summary: "Herramienta no permitida" });
+        }
+      } catch (err) {
+        result = { error: err.code || "sandbox_error", message: redactPublicOutput(err.message) };
+        trace.push({ tool: step.tool, ok: false, summary: redactPublicOutput(err.message) });
+      }
+
+      if (approval) {
+        const evidence = JSON.stringify({
+          id: approval.id,
+          time: new Date(this.now()).toISOString(),
+          action,
+          result: trace.at(-1),
+        });
+        const sha256 = createHash("sha256").update(evidence).digest("hex");
+        receipt = { code: `PKT-${sha256.slice(0, 8).toUpperCase()}`, sha256, evidence };
+      }
+
+      messages.push({ role: "assistant", content: JSON.stringify(step) });
+      messages.push({ role: "user", content: `Tool result: ${JSON.stringify(result).slice(0, 2200)}` });
     }
+
+    return snapshot(
+      finalReply || (lastUseful ? `Resultado en /workspace:\n${lastUseful}` : "Fin de los pasos disponibles.")
+    );
   }
 }

@@ -1735,3 +1735,66 @@ input:focus-visible {
     animation: none;
   }
 }
+
+.sandbox-approval, .sandbox-receipt, .workspace-preview {
+  display: grid;
+  gap: 0.65rem;
+  min-width: 0;
+  padding: 0.85rem;
+  border: 1px solid currentColor;
+  border-radius: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.sandbox-approval {
+  margin: 0.6rem;
+}
+
+.sandbox-receipt {
+  margin-top: 0.55rem;
+}
+
+.sandbox-approval-head, .sandbox-approval-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+
+.sandbox-approval-actions {
+  justify-content: flex-start;
+}
+
+.sandbox-approval .trace-output, .workspace-preview .trace-output {
+  max-height: 12rem;
+  overflow: auto;
+}
+
+.workspace-file-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  min-height: 2rem;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.workspace-file-btn:hover, .workspace-file-btn[aria-pressed="true"] {
+  text-decoration: underline;
+}
+
+.workspace-preview {
+  margin-top: 0.65rem;
+}
+
+.workspace-preview .copy-btn, .sandbox-receipt .copy-btn {
+  justify-self: start;
+}

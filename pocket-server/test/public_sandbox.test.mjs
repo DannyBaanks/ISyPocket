@@ -1,4 +1,5 @@
 import test from "node:test";
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
@@ -177,25 +178,78 @@ test("HTTP /api/public/status and /api/public/chat require proxy secret and exec
     assert.equal(stJson.budget.limitUsd, 20);
     assert.equal(stJson.sandbox.engine, "bubblewrap");
 
-    // Authorized chat writes + runs Python inside real bwrap
-    const chatRes = await fetch(`http://127.0.0.1:${port}/api/public/chat`, {
+    const sessionId = "0123456789abcdef0123456789abcdef";
+    const post = (body) => fetch(`http://127.0.0.1:${port}/api/public/chat`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
         "x-pocket-public-key": proxySecret,
         "x-forwarded-for": "198.51.100.7",
       },
-      body: JSON.stringify({ sessionId: "demo-user-99", message: "Crea y corre hola.py" }),
+      body: JSON.stringify({ sessionId, ...body }),
     });
-    assert.equal(chatRes.status, 200);
-    const chatJson = await chatRes.json();
+
+    const proposal = await (await post({ message: "Crea y corre hola.py" })).json();
+    assert.equal(proposal.approval.action.tool, "write");
+    assert.deepEqual(proposal.files, []);
+    const read = { operation: "file", filePath: "hola.py" };
+    assert.equal((await post(read)).status, 404);
+    const approve = (id, extra = {}) => post({ operation: "decision", approvalId: id, decision: "approve", ...extra });
+    assert.equal((await approve(proposal.approval.id, { sessionId: "a".repeat(32) })).status, 409);
+
+    const afterWrite = await (await approve(proposal.approval.id)).json();
+    assert.equal(afterWrite.approval.action.tool, "exec");
+    assert.equal(afterWrite.receipt.sha256, createHash("sha256").update(afterWrite.receipt.evidence).digest("hex"));
+    assert.equal((await approve(proposal.approval.id)).status, 409);
+
+    const file = await (await post(read)).json();
+    assert.equal(file.content, "print('BWRAP_HELLO_42')\n");
+    assert.equal(file.truncated, false);
+    assert.equal(turn, 2);
+    assert.equal((await post({ ...read, sessionId: "a".repeat(32) })).status, 404);
+    assert.equal((await post({ ...read, filePath: "../budget.json" })).status, 400);
+
+    const [first, second] = await Promise.all([
+      approve(afterWrite.approval.id),
+      approve(afterWrite.approval.id),
+    ]);
+    assert.deepEqual([first.status, second.status].sort(), [200, 409]);
+    const chatJson = await (first.ok ? first : second).json();
     assert.match(chatJson.reply, /BWRAP_HELLO_42/);
+    assert.match(chatJson.trace[0].stdout, /BWRAP_HELLO_42/);
+    assert.match(chatJson.receipt.code, /^PKT-[A-F0-9]{8}$/);
+    assert.equal(JSON.parse(chatJson.receipt.evidence).result.ok, true);
     assert.equal(chatJson.files.some((f) => f.name === "hola.py"), true);
     assert.equal(chatJson.budget.requestsCount, 1);
     assert.equal(chatJson.budget.spentUsd > 0, true);
     assert.equal(chatJson.budget.remainingUsd < 20, true);
   } finally {
     server.close();
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("Expired and rejected permissions never write files", async () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), "isypocket-approval-test-"));
+  let now = 0;
+  try {
+    const svc = new PublicSandboxService({
+      baseRoot: tmp,
+      budgetFile: null,
+      now: () => now,
+      stepRunner: async () => ({ tool: "write", path: "demo.py", content: "print(42)" }),
+    });
+    const sessionId = "b".repeat(32);
+    const ask = () => svc.chat({ sessionId, message: "Crea demo.py" });
+    const decide = (approval, decision) => svc.decide({ sessionId, approvalId: approval.id, decision });
+    const expired = (await ask()).approval;
+    now += 60_000;
+    await assert.rejects(decide(expired, "approve"), { code: "approval_expired" });
+    const rejected = (await ask()).approval;
+    await decide(rejected, "reject");
+    await assert.rejects(decide(rejected, "approve"), { code: "approval_unavailable" });
+    assert.throws(() => svc.file({ sessionId, filePath: "demo.py" }), { code: "file_unavailable" });
+  } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
 });

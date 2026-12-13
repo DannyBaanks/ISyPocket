@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Download,
   FileCode2,
   FolderOpen,
   Lock,
@@ -29,15 +30,14 @@ const QUICK_PROMPTS = [
 ];
 
 function makeSessionId() {
-  const rand = Math.random().toString(36).slice(2, 10);
-  return `web-${rand}`;
+  return crypto.randomUUID().replaceAll("-", "");
 }
 
 export default function LiveSandboxChat() {
   const [sessionId, setSessionId] = useState(() => {
     try {
       const saved = sessionStorage.getItem("isypocket_pub_session");
-      if (saved && saved.length >= 6) return saved;
+      if (saved && /^[a-f0-9]{32}$/.test(saved)) return saved;
       const fresh = makeSessionId();
       sessionStorage.setItem("isypocket_pub_session", fresh);
       return fresh;
@@ -59,6 +59,10 @@ export default function LiveSandboxChat() {
     },
   ]);
   const [files, setFiles] = useState([]);
+  const [approval, setApproval] = useState(null);
+  const [now, setNow] = useState(Date.now);
+  const [file, setFile] = useState(null);
+  const [opening, setOpening] = useState(false);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
@@ -90,6 +94,13 @@ export default function LiveSandboxChat() {
     }
   }, [messages, sending]);
 
+  useEffect(() => {
+    if (!approval) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(timer);
+  }, [approval]);
+
   const resetSession = () => {
     const fresh = makeSessionId();
     setSessionId(fresh);
@@ -97,6 +108,9 @@ export default function LiveSandboxChat() {
       sessionStorage.setItem("isypocket_pub_session", fresh);
     } catch {}
     setFiles([]);
+    setFile(null);
+    setApproval(null);
+    setOpenTrace({});
     setErrorMsg("");
     setMessages([
       {
@@ -109,41 +123,27 @@ export default function LiveSandboxChat() {
     ]);
   };
 
-  const sendMessage = async (textOverride) => {
-    const prompt = String(textOverride ?? input).trim();
-    if (!prompt || sending) return;
+  const request = async (payload) => {
     setErrorMsg("");
-    setInput("");
-
-    const userEntry = { id: `u-${Date.now()}`, role: "user", content: prompt };
-    const nextHistory = [...messages, userEntry]
-      .filter((m) => m.id !== "welcome")
-      .slice(-6)
-      .map((m) => ({ role: m.role, content: m.content }));
-
-    setMessages((prev) => [...prev, userEntry]);
     setSending(true);
-
     try {
       const r = await fetch("/api/sandbox-chat", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          sessionId,
-          message: prompt,
-          history: nextHistory.slice(0, -1),
-        }),
+        body: JSON.stringify({ sessionId, ...payload }),
       });
       const data = await r.json();
       if (!r.ok) {
         if (data.budget) {
           setStatus((prev) => (prev ? { ...prev, budget: data.budget } : prev));
         }
+        if (["approval_expired", "approval_unavailable"].includes(data.error)) setApproval(null);
         setErrorMsg(data.message || `Error HTTP ${r.status}`);
         return;
       }
 
-      const botId = `a-${Date.now()}`;
+      setApproval(data.approval ?? null);
+      const botId = crypto.randomUUID();
       setMessages((prev) => [
         ...prev,
         {
@@ -152,6 +152,7 @@ export default function LiveSandboxChat() {
           content: data.reply || "Completado en /workspace.",
           trace: Array.isArray(data.trace) ? data.trace : [],
           blockedByGuard: Boolean(data.blockedByGuard),
+          receipt: data.receipt,
         },
       ]);
       if (Array.isArray(data.trace) && data.trace.length > 0) {
@@ -175,8 +176,44 @@ export default function LiveSandboxChat() {
     }
   };
 
-  const budget = status?.budget || { limitUsd: 20, spentUsd: 0, remainingUsd: 20, percentUsed: 0, exhausted: false };
-  const isOnline = Boolean(status?.ok && !statusError);
+  const sendMessage = (textOverride) => {
+    const prompt = String(textOverride ?? input).trim();
+    if (!prompt || blocked) return;
+    setInput("");
+    const history = messages.filter((entry) => entry.id !== "welcome").slice(-6)
+      .map(({ role, content }) => ({ role, content }));
+    setMessages((prev) => [...prev, { id: crypto.randomUUID(), role: "user", content: prompt }]);
+    void request({ message: prompt, history });
+  };
+
+  const openFile = async (filePath) => {
+    setOpening(true);
+    setFile(null);
+    setErrorMsg("");
+    try {
+      const response = await fetch("/api/sandbox-chat", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ sessionId, operation: "file", filePath }),
+      });
+      const data = await response.json();
+      if (!response.ok || typeof data.content !== "string") {
+        throw new Error(data.message || "No se pudo abrir el archivo.");
+      }
+      setFile(data);
+    } catch (err) {
+      setErrorMsg(err.message);
+    } finally {
+      setOpening(false);
+    }
+  };
+
+  const budget = status?.budget;
+  const isOnline = Boolean(status?.ok && status.enabled && status.sandbox?.available &&
+    status.approvalVersion === 1 && !statusError);
+  const secondsLeft = approval ? Math.max(0, Math.ceil((approval.expiresAt - now) / 1000)) : 0;
+  const blocked = !isOnline || sending || opening || Boolean(secondsLeft) || budget?.exhausted;
+
 
   return (
     <section id="sandbox-vivo" className="doc-section">
@@ -186,8 +223,8 @@ export default function LiveSandboxChat() {
           <p>
             Conversa directo con el agente autónomo conectado al host en una jaula Linux{" "}
             <code className="mono">bwrap --unshare-all</code> sin red, sin acceso a{" "}
-            <code className="mono">/home</code> ni secretos, y con un tope compartido de $20.00 USD
-            para pruebas públicas.
+            <code className="mono">/home</code>. Revisa y aprueba cada escritura o ejecución
+            en <code className="mono">/workspace</code>.
           </p>
         </div>
 
@@ -199,8 +236,8 @@ export default function LiveSandboxChat() {
                 <span className={isOnline ? "pulse-dot" : "offline-dot"} />
                 <span>
                   {isOnline
-                    ? `En vivo · ${status.provider?.name || "Adaption"} (${status.provider?.model || "qwen3.8-27b"})`
-                    : "Sandbox en espera de conexión"}
+                    ? `En vivo · ${status.provider?.name || "Proveedor"} (${status.provider?.model || "modelo sin identificar"})`
+                    : statusError ? "Sandbox temporalmente fuera de línea" : status ? "Sandbox en mantenimiento" : "Conectando con el sandbox…"}
                 </span>
               </span>
               <span className="sandbox-sec-pill mono">
@@ -209,7 +246,7 @@ export default function LiveSandboxChat() {
               </span>
             </div>
 
-            <div className="budget-meter">
+            {budget && <div className="budget-meter">
               <div className="budget-meter-labels">
                 <span>Presupuesto público compartido</span>
                 <span className="mono">
@@ -222,7 +259,8 @@ export default function LiveSandboxChat() {
                   style={{ width: `${Math.min(100, Math.max(2, budget.percentUsed))}%` }}
                 />
               </div>
-            </div>
+            </div>}
+            {!isOnline && <button type="button" className="copy-btn" onClick={loadStatus}><RefreshCw size={14} /> Reintentar conexión</button>}
           </div>
 
           <div className="sandbox-workbench">
@@ -234,7 +272,7 @@ export default function LiveSandboxChat() {
                     key={qp.label}
                     type="button"
                     className="quick-prompt-btn"
-                    disabled={sending || budget.exhausted}
+                    disabled={blocked}
                     onClick={() => sendMessage(qp.text)}
                   >
                     {qp.label}
@@ -259,6 +297,14 @@ export default function LiveSandboxChat() {
                       <div className={`chat-bubble ${msg.role} ${msg.blockedByGuard ? "guarded" : ""}`}>
                         <div className="chat-text">{msg.content}</div>
                       </div>
+
+                      {msg.receipt && (
+                        <div className="sandbox-receipt">
+                          <strong>Recibo {msg.receipt.code}</strong>
+                          <code>SHA-256 {msg.receipt.sha256}</code>
+                          <DownloadText text={msg.receipt.evidence} name={`${msg.receipt.code}.json`}>Descargar evidencia</DownloadText>
+                        </div>
+                      )}
 
                       {hasTrace && (
                         <div className="trace-box">
@@ -316,11 +362,28 @@ export default function LiveSandboxChat() {
                       <span>Agente ISyPocket (bwrap)</span>
                     </div>
                     <div className="chat-bubble assistant thinking">
-                      Ejecutando en sandbox Linux bubblewrap…
+                      {approval ? "Procesando tu decisión…" : "Preparando el siguiente paso…"}
                     </div>
                   </div>
                 )}
               </div>
+
+              {approval && (
+                <div className="sandbox-approval" aria-label="Permiso de un solo uso">
+                  <div className="sandbox-approval-head">
+                    <strong>{approval.action.tool === "write" ? "Escribir archivo" : "Ejecutar comando"}</strong>
+                    <span>{secondsLeft ? `Vence en ${secondsLeft} s` : "Permiso vencido"}</span>
+                  </div>
+                  {approval.action.path && <code>/workspace/{approval.action.path}</code>}
+                  <pre className="trace-output"><code>{approval.action.content ?? approval.action.cmd}</code></pre>
+                  <div className="sandbox-approval-actions">
+                    <button type="button" className="fire-btn" disabled={!secondsLeft || sending || opening}
+                      onClick={() => request({ operation: "decision", approvalId: approval.id, decision: "approve" })}>Aprobar (1×)</button>
+                    <button type="button" className="copy-btn" disabled={!secondsLeft || sending || opening}
+                      onClick={() => request({ operation: "decision", approvalId: approval.id, decision: "reject" })}>Rechazar</button>
+                  </div>
+                </div>
+              )}
 
               {errorMsg && (
                 <div className="sandbox-error-banner" role="alert">
@@ -341,18 +404,18 @@ export default function LiveSandboxChat() {
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
                   placeholder={
-                    budget.exhausted
-                      ? "Presupuesto público de $20.00 USD agotado."
+                    budget?.exhausted
+                      ? "Presupuesto público agotado."
                       : "Pide código Python/Bash, pruebas de algoritmos o verifica el aislamiento bwrap..."
                   }
                   maxLength={1200}
-                  disabled={sending || budget.exhausted}
+                  disabled={blocked}
                   aria-label="Mensaje para el agente en bubblewrap"
                 />
                 <button
                   type="submit"
                   className="fire-btn"
-                  disabled={sending || !input.trim() || budget.exhausted}
+                  disabled={blocked || !input.trim()}
                 >
                   <Send size={15} />
                   <span>{sending ? "Corriendo..." : "Enviar"}</span>
@@ -366,12 +429,13 @@ export default function LiveSandboxChat() {
                 <div className="sidebar-card-head">
                   <span className="sidebar-title">
                     <FolderOpen size={15} />
-                    <span>/workspace ({sessionId})</span>
+                    <span>/workspace</span>
                   </span>
                   <button
                     type="button"
                     className="copy-btn"
                     onClick={resetSession}
+                    disabled={sending || opening}
                     title="Reiniciar carpeta /workspace aislada"
                   >
                     <RefreshCw size={13} />
@@ -388,12 +452,26 @@ export default function LiveSandboxChat() {
                   <ul className="workspace-file-list">
                     {files.map((f) => (
                       <li key={f.name} className="mono">
-                        <FileCode2 size={14} />
-                        <span>{f.name}</span>
+                        {f.type === "file" ? (
+                          <button type="button" className="workspace-file-btn" disabled={sending || opening}
+                            aria-pressed={file?.path === f.name} onClick={() => openFile(f.name)}>
+                            <FileCode2 size={14} /> <span>{f.name}</span>
+                          </button>
+                        ) : <span>{f.name}/</span>}
                         <span className="file-size">{f.size} B</span>
                       </li>
                     ))}
                   </ul>
+                )}
+                {opening && <p className="sidebar-empty" role="status">Abriendo archivo…</p>}
+                {file && (
+                  <div className="workspace-preview">
+                    <strong>{file.path}</strong>
+                    <pre className="trace-output"><code>{file.content || "(Archivo vacío)"}</code></pre>
+                    {file.truncated
+                      ? <p className="sidebar-empty">Vista parcial. La descarga está disponible para archivos de hasta 32 KB.</p>
+                      : <DownloadText text={file.content} name={file.path.split("/").at(-1)}>Descargar texto</DownloadText>}
+                  </div>
                 )}
               </div>
 
@@ -401,7 +479,7 @@ export default function LiveSandboxChat() {
                 <div className="sidebar-card-head">
                   <span className="sidebar-title">
                     <Shield size={15} />
-                    <span>Aislamiento activo</span>
+                    <span>Configuración del sandbox</span>
                   </span>
                 </div>
                 <ul className="invariant-list compact">
@@ -415,7 +493,7 @@ export default function LiveSandboxChat() {
                   </li>
                   <li>
                     <CheckCircle2 size={15} />
-                    <span>Entorno limpio (`--clearenv`) + cuotas de CPU, RAM y 512 KB disco</span>
+                    <span>Entorno limpio (`--clearenv`), límite de tiempo y cuota de escritura del agente</span>
                   </li>
                   <li>
                     <CheckCircle2 size={15} />
@@ -423,7 +501,7 @@ export default function LiveSandboxChat() {
                   </li>
                   <li>
                     <CheckCircle2 size={15} />
-                    <span>Tope duro persistente de $20.00 USD + límite por IP</span>
+                    <span>Registro de consumo y límite de solicitudes por IP</span>
                   </li>
                 </ul>
               </div>
@@ -433,4 +511,16 @@ export default function LiveSandboxChat() {
       </div>
     </section>
   );
+}
+
+function DownloadText({ text, name, children }) {
+  function download() {
+    const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  return <button type="button" className="copy-btn" onClick={download}><Download size={14} /> {children}</button>;
 }

@@ -118,12 +118,20 @@ export function createPocketServer({ service, webhookSecret, appToken, ownerId, 
           try { body = JSON.parse((await readBody(req)).toString("utf8")); } catch { return send(res, 400, { error: "bad_json" }, cors); }
           const fwd = String(req.headers["x-forwarded-for"] ?? req.socket?.remoteAddress ?? "unknown").split(",")[0].trim();
           try {
-            const out = await publicSandbox.chat({
-              sessionId: body.sessionId,
-              message: body.message,
-              history: body.history,
-              ip: fwd,
-            });
+            if (!body || typeof body.sessionId !== "string" || !/^[a-f0-9]{32}$/.test(body.sessionId)) {
+              return send(res, 400, { error: "invalid_session", message: "Inicia una sesión nueva." }, cors);
+            }
+            const { sessionId, operation, approvalId, decision, filePath } = body;
+            let out;
+            if (operation === "decision" && /^[a-f0-9]{32}$/.test(approvalId) && ["approve", "reject"].includes(decision)) {
+              out = await publicSandbox.decide({ sessionId, approvalId, decision });
+            } else if (operation === "file" && typeof filePath === "string" && filePath.length <= 1024) {
+              out = publicSandbox.file({ sessionId, filePath, ip: fwd });
+            } else if (operation === undefined || operation === "chat") {
+              out = await publicSandbox.chat({ sessionId, message: body.message, history: body.history, ip: fwd });
+            } else {
+              return send(res, 400, { error: "invalid_operation" }, cors);
+            }
             return send(res, 200, out, cors);
           } catch (err) {
             if (err instanceof PublicSandboxError) {
