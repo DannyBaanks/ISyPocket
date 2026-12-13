@@ -31,6 +31,7 @@ import { ConsoleOrchestrator } from "../src/consoles.mjs";
 import { RsaApprovalVault, DEFAULT_VAULT_FILE } from "../src/vault.mjs";
 import { SandboxWorkspace, DEFAULT_SANDBOX_ROOT } from "../src/sandbox.mjs";
 import { AutonomousSandboxAgent } from "../src/agent.mjs";
+import { ConversationalResponder } from "../src/chat.mjs";
 import { TaskService } from "../src/tasks.mjs";
 import { createPocketServer } from "../src/server.mjs";
 import { loadLocalEnv } from "../src/env.mjs";
@@ -131,22 +132,71 @@ const device = (wantsPocketHub || wantsMcp || wantsGitHubRest || sandboxAgent)
     })
   : simulated;
 
-const service = new TaskService({
+let heartbeat = null;
+let subagents = null;
+let consoles = null;
+let service = null;
+
+const chatResponder = !mockOnly
+  ? new ConversationalResponder({
+      ...llmAgentOptions,
+      getContext: (userId) => {
+        const parts = [];
+        if (vault) {
+          const vs = vault.status();
+          parts.push(`Bóveda: ${vs.yoloActive ? "Modo YOLO activo" : vs.configured ? `RSA-2048 activa (${vs.daysRemaining}d)` : "sin frase"}`);
+        }
+        if (subagents) {
+          const st = subagents.status();
+          const list = st.agents.slice(0, 5).map((a) => `${a.id}(${a.role}, ${a.status}): ${a.summary || a.error || a.goal}`).join(" | ");
+          parts.push(`Sub-agentes (${st.runningCount} corriendo, ${st.totalCount} total): ${list || "ninguno"}`);
+        }
+        if (consoles) {
+          const cs = consoles.statusSync();
+          const list = cs.consoles.slice(0, 5).map((c) => `${c.id}(${c.agent}, ${c.status}): ${c.summary || c.prompt}`).join(" | ");
+          parts.push(`Consolas CLI disponibles [${cs.availableAgents.join(",")}] · recientes: ${list || "ninguna"}`);
+        }
+        if (heartbeat) {
+          const hs = heartbeat.status();
+          const ws = hs.watches.slice(0, 4).map((w) => `${w.id}(${w.agent}, ${w.status}, wokeBy=${w.wokeBy ?? "waiting"}): ${w.summary || w.label}`).join(" | ");
+          const js = hs.jobs.slice(0, 4).map((j) => `${j.id}(${j.status}): ${j.title}`).join(" | ");
+          parts.push(`Heartbeat (${hs.activeWatchCount} watches, ${hs.activeCount} jobs): watches=[${ws || "ninguno"}] jobs=[${js || "ninguno"}]`);
+        }
+        if (sandboxWorkspace) {
+          try {
+            const files = sandboxWorkspace.ls(".").entries.map((e) => `${e.name}(${e.size}B)`).join(", ");
+            parts.push(`Archivos en sandbox: ${files || "vacío"}`);
+          } catch {}
+        }
+        if (service) {
+          const recent = service.snapshot(userId).slice(0, 5).map((t) => `[${t.status}] "${t.request.slice(0, 50)}" -> ${t.evidence?.summary?.slice(0, 80) || t.reason || "pendiente"}`).join(" | ");
+          parts.push(`Últimas tareas: ${recent || "ninguna"}`);
+        }
+        if (pocketHub) {
+          const hd = pocketHub.discover();
+          parts.push(`PocketMCP Hub: ${hd.serverCount} servidores (${hd.servers.map((s) => s.server).join(", ")})`);
+        }
+        return parts.join("\n");
+      },
+    })
+  : null;
+
+service = new TaskService({
   identities: new Map([[ownerHandle, { userId: "demo-user", deviceId: "demo-iphone" }]]),
   devices: new Map([["demo-iphone", device]]),
   planner,
   sender,
   vault,
+  chatResponder,
   autoApproveReads,
 });
 
 // Attach Heartbeat, Sub-Agents, and Console Orchestrator into PocketMCP Hub
-let heartbeat = null;
-let subagents = null;
-let consoles = null;
 if (pocketHub) {
   const pushToUser = async (record, text) => {
-    const targetChat = record?.chatId || service.lastChatByUser.get(record?.ownerId ?? "demo-user") || null;
+    const uid = record?.ownerId ?? "demo-user";
+    if (chatResponder) chatResponder.remember(uid, "assistant", text);
+    const targetChat = record?.chatId || service.lastChatByUser.get(uid) || null;
     if (targetChat) await sender.send(targetChat, text);
   };
   heartbeat = new HeartbeatScheduler({

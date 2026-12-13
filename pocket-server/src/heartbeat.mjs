@@ -266,6 +266,7 @@ export class HeartbeatScheduler {
     chatId = null,
     ownerId = "demo-user",
     timeoutMs = 10 * 60_000,
+    pollGraceMs = 0,
     onPoll = null,     // optional async (watch) => { done, ok, summary, output, exitCode } | null
     onComplete = null, // optional async (watch, result) => void
   }) {
@@ -285,6 +286,7 @@ export class HeartbeatScheduler {
       ownerId,
       status: "watching", // watching | completed | failed | timed_out
       createdAt,
+      pollAfter: createdAt + pollGraceMs,
       expiresAt: createdAt + timeoutMs,
       finishedAt: null,
       wokeBy: null, // "worker_wake" | "result_file" | "poll" | "timeout"
@@ -385,7 +387,7 @@ export class HeartbeatScheduler {
             // File may still be mid-write; retry next tick
           }
         }
-        if (watch.onPoll) {
+        if (watch.onPoll && t >= (watch.pollAfter ?? 0)) {
           try {
             const polled = await watch.onPoll(watch);
             if (polled?.done) {

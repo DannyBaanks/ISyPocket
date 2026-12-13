@@ -1,19 +1,29 @@
 #!/usr/bin/env node
 // Bidirectional CLI worker wrapper run inside an isolated tmux session.
-// Executes an allowlisted coding CLI (codex, claude, agy, opencode, gemini)
-// in non-interactive task mode, streams output to tmux for live capture,
-// writes an atomic completion artifact, and immediately wakes Heartbeat via HTTP.
+// Reads job spec from argv[2] (JSON file, mode 0600, deleted after read so
+// wakeToken never lingers) — avoids tmux server env-inheritance bugs!
+// Streams live CLI output to tmux for capture-pane, writes atomic completion
+// artifact, and immediately wakes Heartbeat via HTTP.
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-const agent = process.env.ISYPOCKET_WORKER_AGENT || "";
-const bin = process.env.ISYPOCKET_WORKER_BIN || "";
-const prompt = process.env.ISYPOCKET_WORKER_PROMPT || "";
-const resultFile = process.env.ISYPOCKET_RESULT_FILE || "";
-const wakeUrl = process.env.ISYPOCKET_WAKE_URL || "";
-const watchId = process.env.ISYPOCKET_WATCH_ID || "";
-const wakeToken = process.env.ISYPOCKET_WAKE_TOKEN || "";
+let spec = {};
+const jobFile = process.argv[2];
+if (jobFile && existsSync(jobFile)) {
+  try {
+    spec = JSON.parse(readFileSync(jobFile, "utf8"));
+  } catch {}
+  try { unlinkSync(jobFile); } catch {}
+}
+
+const agent = spec.agent || process.env.ISYPOCKET_WORKER_AGENT || "";
+const bin = spec.bin || process.env.ISYPOCKET_WORKER_BIN || "";
+const prompt = spec.prompt || process.env.ISYPOCKET_WORKER_PROMPT || "";
+const resultFile = spec.resultFile || process.env.ISYPOCKET_RESULT_FILE || "";
+const wakeUrl = spec.wakeUrl || process.env.ISYPOCKET_WAKE_URL || "";
+const watchId = spec.watchId || process.env.ISYPOCKET_WATCH_ID || "";
+const wakeToken = spec.wakeToken || process.env.ISYPOCKET_WAKE_TOKEN || "";
 
 function stripAnsi(s) {
   return String(s ?? "").replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").replace(/\r/g, "");
@@ -47,7 +57,6 @@ async function finish({ ok, exitCode, output }) {
   }
   const cleanOut = stripAnsi(output).trim();
   if (!finalText) {
-    // Pick the tail meaningful lines of stdout/stderr
     const lines = cleanOut.split("\n").map((l) => l.trim()).filter(Boolean);
     finalText = lines.slice(-6).join(" · ");
   }
@@ -73,24 +82,34 @@ async function finish({ ok, exitCode, output }) {
       });
       clearTimeout(t);
     } catch {
-      // Heartbeat poller will still pick up resultFile on the next tick!
+      // Heartbeat poller still picks up resultFile on the next tick
     }
   }
 }
 
 if (!agent || !bin) {
-  await finish({ ok: false, exitCode: 2, output: "Missing ISYPOCKET_WORKER_AGENT or ISYPOCKET_WORKER_BIN" });
+  await finish({ ok: false, exitCode: 2, output: "Missing worker agent or binary in job spec" });
   process.exit(2);
 }
+
+// Strip ISyPocket/Linq secrets before launching the CLI
+const cleanEnv = {};
+for (const [k, v] of Object.entries(process.env)) {
+  if (v === undefined) continue;
+  if (/^(LINQ_|POCKET_APP_TOKEN|POCKET_VAULT|WHSEC|ISYPOCKET_WAKE_TOKEN)/i.test(k)) continue;
+  cleanEnv[k] = v;
+}
+cleanEnv.ISYPOCKET_MANAGED_CONSOLE = "1";
 
 const args = buildTaskArgs(agent, prompt);
 const chunks = [];
 let totalLen = 0;
 
-const child = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"], env: process.env });
+process.stdout.write(`[ISyPocket worker ${watchId || "local"}] Running ${agent} in ${process.cwd()}...\n`);
+const child = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"], env: cleanEnv });
 
 const collect = (stream, chunk) => {
-  stream.write(chunk); // keep tmux pane live for capture-pane!
+  stream.write(chunk);
   const text = chunk.toString("utf8");
   if (totalLen < 24_000) {
     chunks.push(text);

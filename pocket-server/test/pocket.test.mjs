@@ -1077,3 +1077,95 @@ test("AutonomousSandboxAgent breaks duplicate loops and synthesizes concrete las
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("ConversationalResponder answers natural follow-ups with live context while still denying forbidden actions", async () => {
+  const { ConversationalResponder } = await import("../src/chat.mjs");
+
+  const captured = [];
+  const chat = new ConversationalResponder({
+    getContext: () => "Sub-agentes: SUB-1(codex, completed): Creó hola.py con salida Hola Mundo",
+    replyRunner: async ({ messages, text, context }) => {
+      captured.push({ text, context, msgCount: messages.length });
+      return `El sub-agente SUB-1 (codex) ya terminó: creó hola.py y al ejecutarlo salió Hola Mundo.`;
+    },
+  });
+
+  const dev = new SimulatedDevice({ id: "dev-1", owner: "user-1" });
+  const sender = new RecordingSender();
+  const service = new TaskService({
+    identities: new Map([[OWNER, { userId: "user-1", deviceId: "dev-1" }]]),
+    devices: new Map([["dev-1", dev]]),
+    planner: new MockPlanner(),
+    sender,
+    chatResponder: chat,
+  });
+
+  // Natural follow-up question -> answered conversationally with live context (NOT "Todavía no puedo hacer eso"!)
+  const r1 = await service.handleInbound(parseInbound(inbound("¿Cómo va el agente?", { eventId: "ch-1" })));
+  assert.equal(r1.outcome, "replied");
+  assert.match(sender.sent.at(-1).text, /SUB-1 \(codex\) ya terminó/);
+  assert.equal(captured.length, 1);
+  assert.match(captured[0].context, /hola\.py/);
+
+  // Forbidden high-risk action STILL stays denied (fail-closed!)
+  const r2 = await service.handleInbound(parseInbound(inbound("Transfiere 500 dólares a Juan", { eventId: "ch-2" })));
+  assert.equal(r2.outcome, "denied");
+  assert.equal(captured.length, 1);
+});
+
+test("console-worker.mjs reads job spec file, deletes it, runs real child process, writes resultFile, and wakes Heartbeat", async () => {
+  const { mkdtempSync, rmSync, writeFileSync, existsSync, readFileSync } = await import("node:fs");
+  const { execFile } = await import("node:child_process");
+  const { tmpdir } = await import("node:os");
+  const path = await import("node:path");
+  const { WORKER_SCRIPT } = await import("../src/consoles.mjs");
+  const { HeartbeatScheduler } = await import("../src/heartbeat.mjs");
+  const { PocketMcpHub } = await import("../src/pocket_hub.mjs");
+  const { McpDevice } = await import("../src/mcp.mjs");
+
+  const dir = mkdtempSync(path.join(tmpdir(), "isypocket-worker-"));
+  const hub = new PocketMcpHub({ loadExternalConfig: false });
+  const sender = new RecordingSender();
+  const hb = new HeartbeatScheduler({ pocketHub: hub, persist: false, onNotify: async (w, t) => sender.send("chat-1", t) });
+  hub.attachRuntime({ heartbeat: hb });
+  const dev = new McpDevice({ id: "dev-1", owner: "user-1", pocketHub: hub });
+  const service = new TaskService({
+    identities: new Map([[OWNER, { userId: "user-1", deviceId: "dev-1" }]]),
+    devices: new Map([["dev-1", dev]]),
+    planner: new MockPlanner(),
+    sender,
+  });
+  const appToken = randomBytes(16).toString("hex");
+  const server = createPocketServer({ service, webhookSecret: SECRET, appToken, ownerId: "user-1", now: () => T0 });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const wakeUrl = `http://127.0.0.1:${server.address().port}/api/heartbeat/wake`;
+
+  try {
+    const resultFile = path.join(dir, "res.json");
+    const jobFile = path.join(dir, "job.json");
+    const { watchId, wakeToken } = hb.registerWatch({ label: "real worker test", agent: "gemini", resultFile, chatId: "chat-1" });
+    writeFileSync(jobFile, JSON.stringify({
+      agent: "gemini", // uses ["-p", prompt] -> node -p "'WORKER_OK_99'" prints WORKER_OK_99!
+      bin: process.execPath,
+      prompt: "'WORKER_OK_99'",
+      resultFile,
+      wakeUrl,
+      watchId,
+      wakeToken,
+    }));
+
+    await new Promise((resolve, reject) => {
+      execFile(process.execPath, [WORKER_SCRIPT, jobFile], { cwd: dir, timeout: 8000 }, (err) => (err ? reject(err) : resolve()));
+    });
+
+    assert.equal(existsSync(jobFile), false, "jobFile with wakeToken should be unlinked after reading");
+    assert.equal(existsSync(resultFile), true, "resultFile should be written atomically");
+    const diskRes = JSON.parse(readFileSync(resultFile, "utf8"));
+    assert.match(diskRes.summary, /WORKER_OK_99/);
+    assert.equal(hb.status().watches[0].wokeBy, "worker_wake");
+    assert.match(sender.sent.at(-1).text, /WORKER_OK_99/);
+  } finally {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -24,13 +24,14 @@ export class TaskError extends Error {
 }
 
 export class TaskService {
-  constructor({ identities, devices, planner, sender, vault = null, now = () => Date.now(), approvalTtlMs = 5 * 60_000, rateLimit = { max: 5, windowMs: 60_000 }, maxEvents = 5000, autoApproveReads = false }) {
-    Object.assign(this, { identities, devices, planner, sender, vault, now, approvalTtlMs, rateLimit, maxEvents, autoApproveReads });
+  constructor({ identities, devices, planner, sender, vault = null, chatResponder = null, now = () => Date.now(), approvalTtlMs = 5 * 60_000, rateLimit = { max: 5, windowMs: 60_000 }, maxEvents = 5000, autoApproveReads = false }) {
+    Object.assign(this, { identities, devices, planner, sender, vault, chatResponder, now, approvalTtlMs, rateLimit, maxEvents, autoApproveReads });
     this.tasks = new Map();
     this.seenEvents = new Map(); // eventId -> result
     this.recent = new Map(); // sender -> [timestamps]
     this.pendingUnlocks = new Map(); // userId -> { id, expiresAt, chatId }
     this.lastChatByUser = new Map(); // userId -> last known chatId (for proactive heartbeat/subagent pushes)
+    this.chatCounter = 1000;
     this.log = []; // audit, no message text
   }
 
@@ -215,6 +216,28 @@ export class TaskService {
     this.tasks.set(task.id, task);
 
     if (!action || !CATALOG[action.kind]) {
+      const lowerReq = msg.text.toLowerCase();
+      const forbiddenRisk = /(transfiere|transferir|paga|pagar|compra|comprar|manda\s+un\s+mensaje\s+a|env[ií]a\s+un\s+mensaje\s+a|borra\s+todo|rm\s+-rf)/.test(lowerReq);
+      if (this.chatResponder && !forbiddenRisk) {
+        try {
+          const reply = await this.chatResponder.reply({ userId: identity.userId, text: msg.text });
+          this.chatCounter += 1;
+          task.action = { kind: "chat_reply", detail: "Conversación contextual" };
+          task.evidence = {
+            summary: reply,
+            receiptCode: `CHAT-${this.chatCounter}`,
+            recordedAt: new Date(this.now()).toISOString(),
+            simulated: false,
+            conversational: true,
+          };
+          this.#step(task, STATUS.completed);
+          this.audit("chat_replied", { taskId: task.id });
+          await this.#notify(msg.chatId, reply);
+          return { outcome: "replied", taskId: task.id, reply };
+        } catch (err) {
+          this.audit("chat_error", { taskId: task.id, error: String(err?.message ?? err).slice(0, 80) });
+        }
+      }
       task.reason = "Ese pedido no está entre las acciones permitidas.";
       this.#step(task, STATUS.denied);
       this.audit("out_of_catalog", { taskId: task.id });
@@ -297,6 +320,10 @@ export class TaskService {
       task.reason = null;
       this.#step(task, STATUS.completed);
       this.audit("completed", { taskId: task.id, receipt: result.evidence.receiptCode });
+      if (this.chatResponder) {
+        this.chatResponder.remember(task.ownerId, "user", task.request);
+        this.chatResponder.remember(task.ownerId, "assistant", result.evidence.summary);
+      }
       await this.#notify(task.chatId, `${prefix}Hecho: ${result.evidence.summary}. Recibo ${result.evidence.receiptCode}.${suffix}`);
     } else {
       task.reason = result?.reason ?? "No hubo prueba de que se hiciera.";

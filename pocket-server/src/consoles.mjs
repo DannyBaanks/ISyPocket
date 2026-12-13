@@ -4,7 +4,7 @@
 // Security: closed CLI allowlist, execFile (no shell interpolation), session prefix
 // isolation (isypocket-*), and strips ISyPocket/Linq secrets from child env.
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_SANDBOX_ROOT } from "./sandbox.mjs";
@@ -232,7 +232,9 @@ export class ConsoleOrchestrator {
     mkdirSync(this.wakeDir, { recursive: true });
     let watchId = null;
     let wakeToken = null;
-    const resultFile = path.join(this.wakeDir, `${id}-${Date.now()}.json`);
+    const stamp = Date.now();
+    const resultFile = path.join(this.wakeDir, `${id}-${stamp}.json`);
+    const jobFile = path.join(this.wakeDir, `${id}-${stamp}.job.json`);
 
     const record = {
       id,
@@ -247,6 +249,7 @@ export class ConsoleOrchestrator {
       receiptCode: `CON-${this.receiptCounter}`,
       watchId: null,
       resultFile,
+      jobFile,
       summary: null,
     };
 
@@ -259,10 +262,12 @@ export class ConsoleOrchestrator {
         resultFile,
         chatId,
         ownerId,
+        pollGraceMs: 4000, // don't treat tmux startup race as exit
         onPoll: async () => {
           const alive = await this.#isSessionAlive(session);
           if (alive) return null;
-          return { done: true, ok: true, summary: `${key} (${id}) terminó su ejecución.`, exitCode: 0 };
+          // If resultFile wasn't written before tmux exited, report unexpected early exit
+          return { done: true, ok: false, summary: `${key} (${id}) salió sin reportar resultado final.`, exitCode: 1 };
         },
         onComplete: async (_w, res) => {
           record.status = res.ok ? "completed" : "failed";
@@ -274,6 +279,21 @@ export class ConsoleOrchestrator {
       wakeToken = reg.wakeToken;
       record.watchId = watchId;
     }
+
+    // Write job spec file (mode 0600) so tmux server env inheritance NEVER strips worker args
+    writeFileSync(
+      jobFile,
+      JSON.stringify({
+        agent: key,
+        bin: resolvedBin,
+        prompt: cleanPrompt,
+        resultFile,
+        wakeUrl: this.wakeUrl || "",
+        watchId: watchId || "",
+        wakeToken: wakeToken || "",
+      }, null, 2),
+      { encoding: "utf8", mode: 0o600 },
+    );
 
     const workerEnv = {
       ...cleanConsoleEnv(),
@@ -288,7 +308,7 @@ export class ConsoleOrchestrator {
 
     await this.execImpl(
       this.tmuxBin,
-      ["new-session", "-d", "-s", session, "-c", targetCwd, "--", process.execPath, WORKER_SCRIPT],
+      ["new-session", "-d", "-s", session, "-c", targetCwd, "--", process.execPath, WORKER_SCRIPT, jobFile],
       { env: workerEnv },
     );
 
