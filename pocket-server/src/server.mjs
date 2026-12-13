@@ -22,6 +22,7 @@ import { HeartbeatError } from "./heartbeat.mjs";
 import { ConsoleError } from "./consoles.mjs";
 import { buildOpenApiSpec } from "./openapi.mjs";
 import { appSnapshot } from "./appapi.mjs";
+import { trackShipmasUser } from "./shipmas.mjs";
 
 const MAX_BODY = 64 * 1024;
 
@@ -66,7 +67,7 @@ function sameToken(given, expected) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-export function createPocketServer({ service, webhookSecret, appToken, ownerId, profile = {}, now = () => Date.now() }) {
+export function createPocketServer({ service, webhookSecret, appToken, ownerId, profile = {}, now = () => Date.now(), trackUser = trackShipmasUser }) {
   if (!appToken || appToken.length < 16) throw new Error("appToken must be at least 16 chars");
   return createServer(async (req, res) => {
     const cors = corsHeaders(req);
@@ -93,6 +94,7 @@ export function createPocketServer({ service, webhookSecret, appToken, ownerId, 
         try { event = JSON.parse(raw.toString("utf8")); } catch { return send(res, 400, { error: "bad_json" }); }
         const msg = parseInbound(event);
         if (!msg) return send(res, 200, { ignored: true });
+        if (typeof trackUser === "function") void trackUser(msg.sender);
         const result = await service.handleInbound(msg);
         return send(res, 200, { outcome: result.outcome, duplicate: !!result.duplicate });
       }

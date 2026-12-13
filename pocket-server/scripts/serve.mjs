@@ -36,6 +36,7 @@ import { resolveLlmProvider } from "../src/llm_provider.mjs";
 import { TaskService } from "../src/tasks.mjs";
 import { createPocketServer } from "../src/server.mjs";
 import { loadLocalEnv } from "../src/env.mjs";
+import { trackShipmasUser } from "../src/shipmas.mjs";
 
 const env = process.env;
 const loaded = env.POCKET_MOCK_ONLY === "1" ? [] : loadLocalEnv();
@@ -238,7 +239,14 @@ if (pocketHub) {
   pocketHub.attachRuntime({ heartbeat, subagents, consoles });
   heartbeat.start();
 }
-const server = createPocketServer({ service, webhookSecret, appToken, ownerId: "demo-user", profile: { ownerName: "Daniel" } });
+const server = createPocketServer({
+  service,
+  webhookSecret,
+  appToken,
+  ownerId: "demo-user",
+  profile: { ownerName: "Daniel" },
+  trackUser: mockOnly ? null : trackShipmasUser,
+});
 server.listen(port, host, () => {
   const messagingLabel = wantsLinq ? "Linq (real)" : "mock";
   const plannerLabel = llmProvider.label;
@@ -256,7 +264,8 @@ server.listen(port, host, () => {
   const vaultSt = vault?.status();
   const vaultLabel = vaultSt ? (vaultSt.configured ? `RSA-2048 (${vaultSt.expired ? "EXPIRED" : `${vaultSt.daysRemaining}d left`})` : "RSA-2048 (sin frase)") : "off";
   const conInfo = consoles ? ` · consoles(${consoles.statusSync().backend}): [${consoles.statusSync().availableAgents.join(",") || "none"}]` : "";
-  console.log(`ISyPocket server on http://${host}:${port} · messaging: ${messagingLabel} · planner: ${plannerLabel} · executor: ${executorLabel} · vault: ${vaultLabel}${conInfo}`);
+  const shipmasLabel = !mockOnly && env.MS_INGEST_KEY ? "on (isypocket-933ae3)" : "off";
+  console.log(`ISyPocket server on http://${host}:${port} · messaging: ${messagingLabel} · planner: ${plannerLabel} · executor: ${executorLabel} · vault: ${vaultLabel} · shipmas: ${shipmasLabel}${conInfo}`);
   if (loaded.length) console.log(`Loaded from .linq.env: ${loaded.join(", ")}`);
   if (!env.POCKET_APP_TOKEN) console.log(`App token for this run: ${appToken}`);
   console.log(`ChatGPT Custom GPT OpenAPI: http://${host}:${port}/openapi.json`);
