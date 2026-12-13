@@ -164,8 +164,7 @@ public struct PocketHomeView: View {
 
     private var composer: some View {
         HStack(spacing: PocketSpace.s) {
-            TextField("Escribe una solicitud…", text: $draft, axis: .vertical)
-                .lineLimit(1...4)
+            TextField("Escribe una solicitud…", text: $draft)
                 .focused($composing)
                 .font(PocketFont.body)
                 .padding(.horizontal, PocketSpace.l)
