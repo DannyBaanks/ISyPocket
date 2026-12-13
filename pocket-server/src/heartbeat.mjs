@@ -335,7 +335,8 @@ export class HeartbeatScheduler {
     if (this.onNotify) {
       const tag = watch.consoleId ? `${watch.agent} ${watch.consoleId}` : watch.subagentId ? `${watch.agent} ${watch.subagentId}` : watch.agent;
       const statusWord = watch.status === "completed" ? "Listo" : watch.status === "timed_out" ? "Timeout" : "Error";
-      const msg = `[${tag}] ${statusWord}: ${cleanSummary}. Recibo ${receiptCode}.`;
+      const body = cleanSummary.replace(/\.+$/, "");
+      const msg = `[${tag}] ${statusWord}: ${body}. Recibo ${receiptCode}.`;
       try { await this.onNotify(watch, msg); } catch {}
     }
     return record;

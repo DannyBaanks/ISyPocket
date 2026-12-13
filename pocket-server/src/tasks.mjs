@@ -238,10 +238,17 @@ export class TaskService {
           this.audit("chat_error", { taskId: task.id, error: String(err?.message ?? err).slice(0, 80) });
         }
       }
-      task.reason = "Ese pedido no está entre las acciones permitidas.";
+      task.reason = forbiddenRisk
+        ? "Acción bloqueada por política de seguridad."
+        : "Ese pedido no está entre las acciones permitidas.";
       this.#step(task, STATUS.denied);
-      this.audit("out_of_catalog", { taskId: task.id });
-      await this.#notify(msg.chatId, "Todavía no puedo hacer eso. Puedo usar PocketMCP Hub (clima, tipo de cambio, leer URLs, salud RAM/CPU, disco, notas, recordatorios, GitHub, agente sandbox) o ver los servidores MCP activos.");
+      this.audit("out_of_catalog", { taskId: task.id, forbiddenRisk });
+      await this.#notify(
+        msg.chatId,
+        forbiddenRisk
+          ? "Por seguridad tengo bloqueadas las transferencias, pagos, envíos de mensajes a terceros y borrados masivos. No se ejecutó nada."
+          : "Todavía no puedo hacer eso. Puedo usar PocketMCP Hub (clima, tipo de cambio, leer URLs, salud RAM/CPU, disco, notas, recordatorios, GitHub, agente sandbox) o ver los servidores MCP activos.",
+      );
       return { outcome: "denied", taskId: task.id };
     }
 
@@ -253,7 +260,7 @@ export class TaskService {
     }
     if (this.autoApproveReads && CATALOG[action.kind]?.readOnly === true) {
       this.audit("auto_approved_read", { taskId: task.id, kind: action.kind });
-      const done = await this.#run(task);
+      const done = await this.#run(task, { naturalRead: true });
       return { outcome: done.status, taskId: task.id, autoApproved: true };
     }
     task.approval = { id: randomUUID(), expiresAt: this.now() + this.approvalTtlMs, used: false };
@@ -295,7 +302,7 @@ export class TaskService {
     return this.#run(task);
   }
 
-  async #run(task, { prefix = "", suffix = "" } = {}) {
+  async #run(task, { prefix = "", suffix = "", naturalRead = false } = {}) {
     const device = this.devices.get(task.deviceId);
     if (!device || device.owner !== task.ownerId) {
       task.reason = "El iPhone ya no está vinculado.";
@@ -324,7 +331,9 @@ export class TaskService {
         this.chatResponder.remember(task.ownerId, "user", task.request);
         this.chatResponder.remember(task.ownerId, "assistant", result.evidence.summary);
       }
-      await this.#notify(task.chatId, `${prefix}Hecho: ${result.evidence.summary}. Recibo ${result.evidence.receiptCode}.${suffix}`);
+      const cleanSummary = String(result.evidence.summary ?? "").replace(/\.+$/, "").trim();
+      const lead = naturalRead ? "" : "Hecho: ";
+      await this.#notify(task.chatId, `${prefix}${lead}${cleanSummary}. Recibo ${result.evidence.receiptCode}.${suffix}`);
     } else {
       task.reason = result?.reason ?? "No hubo prueba de que se hiciera.";
       this.#step(task, STATUS.failed);

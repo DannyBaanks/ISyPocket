@@ -140,37 +140,50 @@ let service = null;
 const chatResponder = !mockOnly
   ? new ConversationalResponder({
       ...llmAgentOptions,
-      getContext: (userId) => {
+      getContext: (userId, userText = "") => {
+        const short = (s, n = 120) => {
+          const clean = String(s ?? "").replace(/\s+/g, " ").trim();
+          return clean.length > n ? clean.slice(0, n - 1) + "…" : clean;
+        };
         const parts = [];
-        if (vault) {
-          const vs = vault.status();
-          parts.push(`Bóveda: ${vs.yoloActive ? "Modo YOLO activo" : vs.configured ? `RSA-2048 activa (${vs.daysRemaining}d)` : "sin frase"}`);
+        if (sandboxWorkspace) {
+          try {
+            const entries = sandboxWorkspace.ls(".").entries;
+            const files = entries.map((e) => `${e.name}(${e.size}B)`).join(", ");
+            parts.push(`Archivos en sandbox (${entries.length}): ${files || "vacío"}`);
+            const lowerQ = String(userText ?? "").toLowerCase();
+            for (const e of entries) {
+              if (e.type === "file" && lowerQ.includes(e.name.toLowerCase())) {
+                try {
+                  const content = sandboxWorkspace.read(e.name).content.slice(0, 700).trim();
+                  parts.push(`[Contenido de ${e.name}]:\n${content}`);
+                } catch {}
+              }
+            }
+          } catch {}
         }
         if (subagents) {
           const st = subagents.status();
-          const list = st.agents.slice(0, 5).map((a) => `${a.id}(${a.role}, ${a.status}): ${a.summary || a.error || a.goal}`).join(" | ");
+          const list = st.agents.slice(0, 5).map((a) => `${a.id}(${a.role}${a.consoleId ? `/${a.consoleId}` : ""}, ${a.status}): ${short(a.summary || a.error || a.goal, 130)}`).join(" | ");
           parts.push(`Sub-agentes (${st.runningCount} corriendo, ${st.totalCount} total): ${list || "ninguno"}`);
-        }
-        if (consoles) {
-          const cs = consoles.statusSync();
-          const list = cs.consoles.slice(0, 5).map((c) => `${c.id}(${c.agent}, ${c.status}): ${c.summary || c.prompt}`).join(" | ");
-          parts.push(`Consolas CLI disponibles [${cs.availableAgents.join(",")}] · recientes: ${list || "ninguna"}`);
         }
         if (heartbeat) {
           const hs = heartbeat.status();
-          const ws = hs.watches.slice(0, 4).map((w) => `${w.id}(${w.agent}, ${w.status}, wokeBy=${w.wokeBy ?? "waiting"}): ${w.summary || w.label}`).join(" | ");
-          const js = hs.jobs.slice(0, 4).map((j) => `${j.id}(${j.status}): ${j.title}`).join(" | ");
-          parts.push(`Heartbeat (${hs.activeWatchCount} watches, ${hs.activeCount} jobs): watches=[${ws || "ninguno"}] jobs=[${js || "ninguno"}]`);
+          const activeW = hs.watches.filter((w) => w.status === "watching").map((w) => `${w.id}(${w.agent}, polls=${w.polls}): ${short(w.label, 80)}`).join(" | ");
+          const js = hs.jobs.slice(0, 4).map((j) => `${j.id}(${j.status}): ${short(j.title, 70)}`).join(" | ");
+          parts.push(`Heartbeat: ${hs.activeWatchCount} watches activos [${activeW || "ninguno"}], ${hs.activeCount} jobs [${js || "ninguno"}]`);
         }
-        if (sandboxWorkspace) {
-          try {
-            const files = sandboxWorkspace.ls(".").entries.map((e) => `${e.name}(${e.size}B)`).join(", ");
-            parts.push(`Archivos en sandbox: ${files || "vacío"}`);
-          } catch {}
+        if (consoles) {
+          const cs = consoles.statusSync();
+          parts.push(`CLIs disponibles: [${cs.availableAgents.join(", ")}] (${cs.activeCount} consolas activas)`);
         }
         if (service) {
-          const recent = service.snapshot(userId).slice(0, 5).map((t) => `[${t.status}] "${t.request.slice(0, 50)}" -> ${t.evidence?.summary?.slice(0, 80) || t.reason || "pendiente"}`).join(" | ");
+          const recent = service.snapshot(userId).slice(0, 4).map((t) => `[${t.status}] "${short(t.request, 45)}" -> ${short(t.evidence?.summary || t.reason || "pendiente", 80)}`).join(" | ");
           parts.push(`Últimas tareas: ${recent || "ninguna"}`);
+        }
+        if (vault) {
+          const vs = vault.status();
+          parts.push(`Bóveda: ${vs.yoloActive ? "Modo YOLO activo" : vs.configured ? `RSA-2048 activa (${vs.daysRemaining}d)` : "sin frase"}`);
         }
         if (pocketHub) {
           const hd = pocketHub.discover();
@@ -189,6 +202,7 @@ service = new TaskService({
   vault,
   chatResponder,
   autoApproveReads,
+  rateLimit: { max: 20, windowMs: 60_000 },
 });
 
 // Attach Heartbeat, Sub-Agents, and Console Orchestrator into PocketMCP Hub

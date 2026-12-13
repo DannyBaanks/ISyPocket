@@ -1169,3 +1169,69 @@ test("console-worker.mjs reads job spec file, deletes it, runs real child proces
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("NebiusPlanner anti-hallucination guard rejects invented console_capture, routes file questions to chat, and formats reads/refusals cleanly", async () => {
+  const { NebiusPlanner } = await import("../src/planner.mjs");
+  const { ConversationalResponder } = await import("../src/chat.mjs");
+
+  // Simulate an LLM hallucinating console_capture CON-1 when user asks about saludo.py
+  const planner = new NebiusPlanner({
+    apiKey: "test-key",
+    model: "test-model",
+    allowSpend: true,
+    fetchImpl: async () => ({
+      ok: true,
+      json: async () => ({ choices: [{ message: { content: '{"kind":"console_capture","detail":"CON-1"}' } }] }),
+    }),
+  });
+
+  const planForFile = await planner.plan("¿Qué tiene el archivo saludo.py?");
+  assert.equal(planForFile, null, "must reject hallucinated console_capture when user did not mention CON-N or consola");
+
+  const planForRealConsole = await planner.plan("Lee la consola CON-1");
+  assert.deepEqual(planForRealConsole, { kind: "console_capture", detail: "CON-1" });
+
+  let seenUserText = "";
+  const chat = new ConversationalResponder({
+    getContext: (_uid, userText) => {
+      seenUserText = userText;
+      return 'Archivos en sandbox (1): saludo.py(21B)\n[Contenido de saludo.py]:\nprint("HOLA_AGY_OK")';
+    },
+    replyRunner: async ({ context }) => `saludo.py contiene: ${context.split("\n").at(-1)}`,
+  });
+
+  const dev = new SimulatedDevice({ id: "dev-1", owner: "user-1" });
+  const sender = new RecordingSender();
+  const service = new TaskService({
+    identities: new Map([[OWNER, { userId: "user-1", deviceId: "dev-1" }]]),
+    devices: new Map([["dev-1", dev]]),
+    planner,
+    sender,
+    chatResponder: chat,
+    autoApproveReads: true,
+  });
+
+  const rFile = await service.handleInbound(parseInbound(inbound("¿Qué tiene el archivo saludo.py?", { eventId: "ah-1" })));
+  assert.equal(rFile.outcome, "replied");
+  assert.equal(seenUserText, "¿Qué tiene el archivo saludo.py?");
+  assert.match(sender.sent.at(-1).text, /HOLA_AGY_OK/);
+
+  const rForbid = await service.handleInbound(parseInbound(inbound("Transfiere 500 pesos a Juan", { eventId: "ah-2" })));
+  assert.equal(rForbid.outcome, "denied");
+  assert.match(sender.sent.at(-1).text, /Por seguridad tengo bloqueadas/i);
+
+  // Auto-approved read should omit robotic "Hecho: " and have no double periods
+  const readService = new TaskService({
+    identities: new Map([[OWNER, { userId: "user-1", deviceId: "dev-1" }]]),
+    devices: new Map([["dev-1", dev]]),
+    planner: new MockPlanner(),
+    sender,
+    autoApproveReads: true,
+  });
+  const rRead = await readService.handleInbound(parseInbound(inbound("Resume mi actividad", { eventId: "ah-3" })));
+  assert.equal(rRead.outcome, STATUS.completed);
+  const readMsg = sender.sent.at(-1).text;
+  assert.ok(!readMsg.startsWith("Hecho: "), `read-only reply should not start with 'Hecho: ', got: ${readMsg}`);
+  assert.ok(!readMsg.includes(".."), `reply should not contain double periods: ${readMsg}`);
+  assert.match(readMsg, /Recibo DEMO-/);
+});
