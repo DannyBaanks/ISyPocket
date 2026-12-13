@@ -102,7 +102,7 @@ export function createPocketServer({ service, webhookSecret, appToken, ownerId, 
       }
 
       // Public Bubblewrap Sandbox Chat endpoints (authenticated by shared Vercel proxy secret, never appToken)
-      if (url.pathname === "/api/public/status" || url.pathname === "/api/public/chat") {
+      if (["/api/public/status", "/api/public/chat", "/api/public/workbench"].includes(url.pathname)) {
         if (!publicSandbox || !publicProxySecret || publicProxySecret.length < 16) {
           return send(res, 404, { error: "public_sandbox_disabled" }, cors);
         }
@@ -113,10 +113,24 @@ export function createPocketServer({ service, webhookSecret, appToken, ownerId, 
         if (req.method === "GET" && url.pathname === "/api/public/status") {
           return send(res, 200, publicSandbox.status(), cors);
         }
-        if (req.method === "POST" && url.pathname === "/api/public/chat") {
+        if (req.method === "POST" && url.pathname !== "/api/public/status") {
           let body;
           try { body = JSON.parse((await readBody(req)).toString("utf8")); } catch { return send(res, 400, { error: "bad_json" }, cors); }
           const fwd = String(req.headers["x-forwarded-for"] ?? req.socket?.remoteAddress ?? "unknown").split(",")[0].trim();
+          const stream = req.headers.accept === "text/event-stream" && body?.operation !== "file";
+          const emit = (type, data) => {
+            if (res.destroyed) return;
+            if (!res.headersSent) {
+              res.writeHead(200, {
+                ...cors,
+                "Content-Type": "text/event-stream; charset=utf-8",
+                "Cache-Control": "no-cache, no-transform",
+                "X-Accel-Buffering": "no",
+              });
+            }
+            res.write(`data: ${JSON.stringify({ type, ...data })}\n\n`);
+          };
+          const onProgress = stream ? (data) => emit("progress", data) : undefined;
           try {
             if (!body || typeof body.sessionId !== "string" || !/^[a-f0-9]{32}$/.test(body.sessionId)) {
               return send(res, 400, { error: "invalid_session", message: "Inicia una sesión nueva." }, cors);
@@ -124,19 +138,29 @@ export function createPocketServer({ service, webhookSecret, appToken, ownerId, 
             const { sessionId, operation, approvalId, decision, filePath } = body;
             let out;
             if (operation === "decision" && /^[a-f0-9]{32}$/.test(approvalId) && ["approve", "reject"].includes(decision)) {
-              out = await publicSandbox.decide({ sessionId, approvalId, decision });
+              out = await publicSandbox.decide({ sessionId, approvalId, decision, onProgress });
             } else if (operation === "file" && typeof filePath === "string" && filePath.length <= 1024) {
               out = publicSandbox.file({ sessionId, filePath, ip: fwd });
             } else if (operation === undefined || operation === "chat") {
-              out = await publicSandbox.chat({ sessionId, message: body.message, history: body.history, ip: fwd });
+              out = await publicSandbox.chat({ sessionId, message: body.message, history: body.history, ip: fwd, onProgress });
             } else {
               return send(res, 400, { error: "invalid_operation" }, cors);
             }
+            if (stream) {
+              emit("result", { data: out });
+              return res.end();
+            }
             return send(res, 200, out, cors);
           } catch (err) {
-            if (err instanceof PublicSandboxError) {
-              return send(res, err.status || 400, { error: err.code, message: err.message, budget: publicSandbox.ledger.snapshot() }, cors);
+            const known = err instanceof PublicSandboxError;
+            const data = { error: known ? err.code : "sandbox_error",
+              message: known ? err.message : "El sandbox no pudo completar la solicitud.",
+              budget: publicSandbox.ledger.snapshot() };
+            if (stream && res.headersSent) {
+              emit("error", { data });
+              return res.end();
             }
+            if (known) return send(res, err.status || 400, data, cors);
             throw err;
           }
         }

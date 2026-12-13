@@ -13,3 +13,13 @@ Todo lo que se ve está marcado como simulado. Dura unos 2 minutos.
 5. **El paquete iOS**: `cd pocket-app && xtool dev build -c release --ipa` genera `xtool/ISyPocket.ipa` en Linux. No se instala sin tu sí.
 
 Mensaje para el jurado: ISyPocket es ISyCode Mobile para personas no técnicas. Escribes por iMessage, el iPhone propone una acción de una lista cerrada, tú la apruebas una vez en la app y recibes un recibo.
+
+## Video para Merry Shipmas · 60 segundos
+
+| Tiempo | Toma |
+| --- | --- |
+| 00–15 s | Envía una solicitud inocua desde un iPhone de prueba autorizado y muestra la respuesta recibida por Linq. Para una grabación con el simulador, etiqueta la toma como simulada. |
+| 15–40 s | Abre el chat web, pide generar `primos.py`, aprueba la escritura, abre el archivo en `/workspace` y aprueba la ejecución. Muestra la salida y el recibo. |
+| 40–60 s | Abre el recibo `PKT-…` y su SHA-256. Cierra con el README y los enlaces al webhook, al proveedor y a Bubblewrap. |
+
+El recibo web descarga los bytes de la evidencia como JSON. Calcula su SHA-256 y compáralo con el valor visible en el chat. El resultado de la acción aparece en el campo `result`.

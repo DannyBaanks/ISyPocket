@@ -38,24 +38,39 @@ export default async function handler(req, res) {
     payload.history = Array.isArray(body.history) ? body.history.slice(-6) : [];
   }
 
+  const isQuickTunnel = new URL(upstream).hostname.endsWith(".trycloudflare.com");
+  const stream = !isQuickTunnel && req.headers.accept === "text/event-stream" && body.operation !== "file";
   const fwd = String(req.headers["x-forwarded-for"] || req.socket?.remoteAddress || "visitor").split(",")[0].trim();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 48_000);
 
   try {
-    const r = await fetch(`${upstream}/api/public/chat`, {
+    const r = await fetch(`${upstream}/api/public/workbench`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
+        "accept": stream ? "text/event-stream" : "application/json",
         "x-pocket-public-key": secret,
         "x-forwarded-for": fwd,
       },
       body: JSON.stringify(payload),
       signal: controller.signal,
     });
+    if (stream && r.ok && r.headers.get("content-type")?.startsWith("text/event-stream") && r.body) {
+      res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+      res.setHeader("Cache-Control", "no-cache, no-transform");
+      res.setHeader("X-Accel-Buffering", "no");
+      res.on("close", () => controller.abort());
+      for await (const chunk of r.body) {
+        if (res.destroyed) break;
+        res.write(chunk);
+      }
+      return res.end();
+    }
     const data = await r.json().catch(() => ({ error: "bad_upstream_json" }));
     return res.status(r.status).json(data);
   } catch (err) {
+    if (res.headersSent || res.destroyed) return res.end();
     const isAbort = err?.name === "AbortError";
     return res.status(isAbort ? 504 : 503).json({
       error: isAbort ? "timeout" : "upstream_unreachable",

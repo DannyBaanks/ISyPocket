@@ -23,4 +23,6 @@ El recibo de ISyPocket verifica una acción de la app. El feedback privado de Sh
 
 ## Disponibilidad del sandbox público
 
-Vercel consulta al host por la URL privada `POCKET_SANDBOX_UPSTREAM`. Un Quick Tunnel cambia de URL al recrearse. Si se migra a un hostname fijo, actualizar el proxy de Vercel y la suscripción de Linq según corresponda. Comprobar el sandbox en [su endpoint público de estado](https://isypocket.vercel.app/api/sandbox-status).
+Vercel consulta al host por la URL privada `POCKET_SANDBOX_UPSTREAM`. Un Quick Tunnel cambia de URL al recrearse y carece de SSE. El proxy usa respuestas JSON para esos hostnames, conservando la aprobación y los recibos. Con un origen compatible, el proxy transmite los pasos por SSE. Si se migra a un hostname fijo, actualizar el proxy de Vercel y la suscripción de Linq según corresponda. Consulta la [documentación de Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/). Comprueba el sandbox en [su endpoint público de estado](https://isypocket.vercel.app/api/sandbox-status).
+
+Para publicar este cambio, actualizar primero el servidor de ISyPocket y después Vercel. El estado nuevo devuelve `approvalVersion: 1` y el proxy usa `/api/public/workbench`. Comprobar el flujo público con una tarea de prueba, aprobar la escritura y la ejecución, y verificar el SHA-256 del archivo de evidencia. Validar el webhook de Linq por separado si cambia su URL.

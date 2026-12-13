@@ -33,6 +33,42 @@ function makeSessionId() {
   return crypto.randomUUID().replaceAll("-", "");
 }
 
+async function readChatResponse(response, onProgress) {
+  if (!response.headers.get("content-type")?.startsWith("text/event-stream")) {
+    return { ok: response.ok, data: await response.json() };
+  }
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) throw new Error("La conexión se cerró antes de recibir el resultado.");
+      buffer += value;
+      let separator;
+      while ((separator = buffer.indexOf("\n\n")) !== -1) {
+        const frame = buffer.slice(0, separator);
+        buffer = buffer.slice(separator + 2);
+        if (!frame.startsWith("data: ")) continue;
+        const event = JSON.parse(frame.slice(6));
+        if (event.type === "progress") onProgress(event);
+        if (event.type === "result" || event.type === "error") {
+          return { ok: event.type === "result", data: event.data };
+        }
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
+const TOOL_PROGRESS = {
+  write: ["Escribiendo archivo…", "Archivo escrito"],
+  exec: ["Ejecutando en Bubblewrap…", "Ejecución terminada"],
+  read: ["Leyendo archivo…", "Archivo leído"],
+  ls: ["Buscando archivos…", "Archivos encontrados"],
+};
+
 export default function LiveSandboxChat() {
   const [sessionId, setSessionId] = useState(() => {
     try {
@@ -65,6 +101,7 @@ export default function LiveSandboxChat() {
   const [opening, setOpening] = useState(false);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [progress, setProgress] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
   const [openTrace, setOpenTrace] = useState({});
   const threadRef = useRef(null);
@@ -126,14 +163,19 @@ export default function LiveSandboxChat() {
   const request = async (payload) => {
     setErrorMsg("");
     setSending(true);
+    setProgress("");
     try {
       const r = await fetch("/api/sandbox-chat", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", accept: "text/event-stream" },
         body: JSON.stringify({ sessionId, ...payload }),
       });
-      const data = await r.json();
-      if (!r.ok) {
+      const { ok, data } = await readChatResponse(r, (event) => {
+        const labels = TOOL_PROGRESS[event.tool];
+        if (event.phase === "running" && labels) setProgress(labels[0]);
+        if (event.phase === "finished") setProgress(event.ok ? labels?.[1] || "Paso terminado" : "El paso falló");
+      });
+      if (!ok) {
         if (data.budget) {
           setStatus((prev) => (prev ? { ...prev, budget: data.budget } : prev));
         }
@@ -362,7 +404,7 @@ export default function LiveSandboxChat() {
                       <span>Agente ISyPocket (bwrap)</span>
                     </div>
                     <div className="chat-bubble assistant thinking">
-                      {approval ? "Procesando tu decisión…" : "Preparando el siguiente paso…"}
+                      {progress || (approval ? "Procesando tu decisión…" : "Preparando el siguiente paso…")}
                     </div>
                   </div>
                 )}

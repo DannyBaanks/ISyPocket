@@ -114,7 +114,7 @@ test("Prompt-injection guard blocks secret extraction at $0 cost and redactor st
   }
 });
 
-test("HTTP /api/public/status and /api/public/chat require proxy secret and execute inside bwrap", async () => {
+test("Public status and workbench require a proxy secret and run approved code in Bubblewrap", async () => {
   const tmp = mkdtempSync(path.join(os.tmpdir(), "isypocket-http-pub-"));
   const proxySecret = "public-proxy-secret-0123456789abcdef";
   let turn = 0;
@@ -179,12 +179,13 @@ test("HTTP /api/public/status and /api/public/chat require proxy secret and exec
     assert.equal(stJson.sandbox.engine, "bubblewrap");
 
     const sessionId = "0123456789abcdef0123456789abcdef";
-    const post = (body) => fetch(`http://127.0.0.1:${port}/api/public/chat`, {
+    const post = (body, headers = {}) => fetch(`http://127.0.0.1:${port}/api/public/workbench`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
         "x-pocket-public-key": proxySecret,
         "x-forwarded-for": "198.51.100.7",
+        ...headers,
       },
       body: JSON.stringify({ sessionId, ...body }),
     });
@@ -197,7 +198,16 @@ test("HTTP /api/public/status and /api/public/chat require proxy secret and exec
     const approve = (id, extra = {}) => post({ operation: "decision", approvalId: id, decision: "approve", ...extra });
     assert.equal((await approve(proposal.approval.id, { sessionId: "a".repeat(32) })).status, 409);
 
-    const afterWrite = await (await approve(proposal.approval.id)).json();
+    const streamed = await post({ operation: "decision", approvalId: proposal.approval.id, decision: "approve" },
+      { accept: "text/event-stream" });
+    assert.match(streamed.headers.get("content-type"), /^text\/event-stream/);
+    const events = (await streamed.text()).trim().split("\n\n").map((frame) => JSON.parse(frame.slice(6)));
+    assert.deepEqual(events.slice(0, 2), [
+      { type: "progress", phase: "running", tool: "write" },
+      { type: "progress", phase: "finished", tool: "write", ok: true },
+    ]);
+    assert.equal(events.at(-1).type, "result");
+    const afterWrite = events.at(-1).data;
     assert.equal(afterWrite.approval.action.tool, "exec");
     assert.equal(afterWrite.receipt.sha256, createHash("sha256").update(afterWrite.receipt.evidence).digest("hex"));
     assert.equal((await approve(proposal.approval.id)).status, 409);

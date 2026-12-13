@@ -617,7 +617,7 @@ export class PublicSandboxService {
     return this.#workspace(sessionId).read(filePath, MAX_WRITE_BYTES);
   }
 
-  async decide({ sessionId, approvalId, decision }) {
+  async decide({ sessionId, approvalId, decision, onProgress }) {
     this.#assertIdle(sessionId);
     const pending = this.pending.get(sessionId);
     if (!pending || pending.approval.id !== approvalId) {
@@ -631,10 +631,10 @@ export class PublicSandboxService {
       this.pending.delete(sessionId);
       return { reply: "Acción rechazada. La acción pendiente quedó cancelada." };
     }
-    return this.#advance(sessionId, pending.run, true);
+    return this.#advance(sessionId, pending.run, onProgress, true);
   }
 
-  async #advance(sessionId, run, approved = false) {
+  async #advance(sessionId, run, onProgress, approved = false) {
     if (this.inFlight >= this.maxConcurrent) {
       throw new PublicSandboxError("busy", "El sandbox público está ocupado. Intenta en unos segundos.", 503);
     }
@@ -642,7 +642,11 @@ export class PublicSandboxService {
     this.inFlight += 1;
     this.activeSessions.add(sessionId);
     try {
-      const { done, value } = await run.next(approved);
+      let { done, value } = await run.next(approved);
+      while (!done && value.progress) {
+        onProgress?.(value.progress);
+        ({ done, value } = await run.next());
+      }
       if (!done) this.pending.set(sessionId, { approval: value.approval, run });
       return value;
     } finally {
@@ -651,7 +655,7 @@ export class PublicSandboxService {
     }
   }
 
-  async chat({ sessionId, message, history = [], ip = "unknown" } = {}) {
+  async chat({ sessionId, message, history = [], ip = "unknown", onProgress } = {}) {
     sessionId = sanitizeSessionId(sessionId);
     this.#assertIdle(sessionId);
     for (const [id, pending] of this.pending) {
@@ -663,7 +667,7 @@ export class PublicSandboxService {
     if (this.pending.size >= MAX_SESSIONS) {
       throw new PublicSandboxError("busy", "Hay demasiados permisos pendientes. Intenta en un minuto.", 503);
     }
-    return this.#advance(sessionId, this.#plan({ sessionId, message, history, ip }));
+    return this.#advance(sessionId, this.#plan({ sessionId, message, history, ip }), onProgress);
   }
 
   async *#plan({ sessionId, message, history, ip }) {
@@ -735,6 +739,7 @@ export class PublicSandboxService {
     let lastUseful = null;
 
     for (let i = 0; i < this.maxSteps; i++) {
+      yield { progress: { phase: "planning" } };
       let step;
       try {
         this.ledger.assertCanSpend();
@@ -792,6 +797,7 @@ export class PublicSandboxService {
         Object.assign(step, action);
       }
 
+      yield { progress: { phase: "running", tool: step.tool } };
       let result;
       try {
         if (step.tool === "ls") {
@@ -837,6 +843,7 @@ export class PublicSandboxService {
         receipt = { code: `PKT-${sha256.slice(0, 8).toUpperCase()}`, sha256, evidence };
       }
 
+      yield { progress: { phase: "finished", tool: step.tool, ok: trace.at(-1).ok } };
       messages.push({ role: "assistant", content: JSON.stringify(step) });
       messages.push({ role: "user", content: `Tool result: ${JSON.stringify(result).slice(0, 2200)}` });
     }
