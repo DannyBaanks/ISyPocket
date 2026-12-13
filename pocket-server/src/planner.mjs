@@ -166,7 +166,7 @@ export class MockPlanner {
  * One call per message, capped tokens and time. Output is validated against CATALOG.
  */
 export class NebiusPlanner {
-  constructor({ apiKey, model, allowSpend = false, baseUrl = "https://api.tokenfactory.nebius.com/v1", fetchImpl = fetch, timeoutMs = 8000, maxTokens = 120, extraBody = null, providerName = "nebius" }) {
+  constructor({ apiKey, model, allowSpend = false, baseUrl = "https://api.tokenfactory.nebius.com/v1", fetchImpl = fetch, timeoutMs = 10_000, maxTokens = 512, extraBody = null, providerName = "nebius" }) {
     if (!apiKey || !allowSpend) throw new PlannerError("Nebius disabled: needs apiKey and allowSpend");
     if (!model) throw new PlannerError("Nebius model not set");
     Object.assign(this, { apiKey, model, baseUrl, fetchImpl, timeoutMs, maxTokens, extraBody, providerName });

@@ -33,8 +33,8 @@ export class ConversationalResponder {
     extraBody = null,
     providerName = "nebius",
     fetchImpl = fetch,
-    timeoutMs = 12_000,
-    maxTokens = 240,
+    timeoutMs = 15_000,
+    maxTokens = 640,
     maxHistory = 10,
     getContext = null, // (userId) => compact string
     replyRunner = null, // optional test hook ({ messages, userId, text, context }) => string

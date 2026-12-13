@@ -48,6 +48,7 @@ export function resolveLlmProvider(env = process.env) {
   const localNoKey = isLocalBaseUrl(openaiBase);
   if (openaiModel && (openaiKey || localNoKey)) {
     const providerName = (env.POCKET_OPENAI_PROVIDER_NAME || (localNoKey ? "openai-local" : "openai-compat")).trim();
+    const effort = (env.POCKET_OPENAI_REASONING_EFFORT || "").trim();
     return {
       tier: "openai_compat",
       providerName,
@@ -55,7 +56,7 @@ export function resolveLlmProvider(env = process.env) {
       apiKey: openaiKey || "local-no-key",
       model: openaiModel,
       baseUrl: openaiBase,
-      extraBody: null,
+      extraBody: effort ? { reasoning_effort: effort } : null,
       enabled: true,
     };
   }

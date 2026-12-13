@@ -59,8 +59,8 @@ export class AutonomousSandboxAgent {
     providerName = "nebius",
     fetchImpl = fetch,
     maxSteps = 6,
-    timeoutMs = 15_000,
-    maxTokens = 600,
+    timeoutMs = 18_000,
+    maxTokens = 1024,
     stepRunner = null, // optional test hook
   } = {}) {
     Object.assign(this, { workspace, hub, apiKey, model, baseUrl, extraBody, providerName, fetchImpl, maxSteps, timeoutMs, maxTokens, stepRunner });
