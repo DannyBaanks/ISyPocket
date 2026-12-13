@@ -22,7 +22,7 @@ public struct PocketRootView: View {
 
     public var body: some View {
         TabView(selection: $tab) {
-            PocketHomeView(store: store, openApprovals: { tab = .approvals }, openActivity: { tab = .activity })
+            PocketHomeView(store: store, openApprovals: { tab = .approvals }, openActivity: { tab = .activity }, manageLink: manageLink)
                 .tabItem { Label("Inicio", systemImage: "house") }
                 .tag(Tab.home)
             PocketActivityView(store: store)

@@ -4,14 +4,18 @@ public struct PocketHomeView: View {
     @ObservedObject var store: PocketStore
     var openApprovals: () -> Void
     var openActivity: () -> Void
+    var manageLink: (() -> Void)?
     @State private var draft = ""
     @State private var selectedTask: PocketTask?
+    @State private var guidance: String?
     @FocusState private var composing: Bool
 
-    public init(store: PocketStore, openApprovals: @escaping () -> Void, openActivity: @escaping () -> Void) {
+    public init(store: PocketStore, openApprovals: @escaping () -> Void, openActivity: @escaping () -> Void,
+                manageLink: (() -> Void)? = nil) {
         self.store = store
         self.openApprovals = openApprovals
         self.openActivity = openActivity
+        self.manageLink = manageLink
     }
 
     private var suggestions: [(String, String)] {
@@ -34,11 +38,24 @@ public struct PocketHomeView: View {
                     VStack(alignment: .leading, spacing: PocketSpace.l) {
                         if store.snapshot?.isDemoData == true { PocketDemoBanner() }
                         greeting
-                        textMeCard
                         composer
+                        if store.submitting {
+                            Label("Preparando tu solicitud…", systemImage: "ellipsis")
+                                .font(PocketFont.callout)
+                                .foregroundStyle(PocketPalette.textSecondary)
+                        }
+                        if let guidance {
+                            PocketCard {
+                                Label(guidance, systemImage: "sparkles")
+                                    .font(PocketFont.callout)
+                                    .foregroundStyle(PocketPalette.textPrimary)
+                            }
+                        }
                         suggestionRow
                         approvalsTeaser
+                        activeTasks
                         recent
+                        textMeCard
                     }
                     .padding(PocketSpace.l)
                 }
@@ -68,7 +85,7 @@ public struct PocketHomeView: View {
             Text("Hola, \(store.snapshot?.ownerName ?? "")")
                 .font(PocketFont.display)
                 .foregroundStyle(PocketPalette.textPrimary)
-            Text("Tu agente personal, a un mensaje de distancia.")
+            Text("¿Qué quieres que haga?")
                 .font(PocketFont.body)
                 .foregroundStyle(PocketPalette.textSecondary)
         }
@@ -87,9 +104,15 @@ public struct PocketHomeView: View {
                 VStack(alignment: .leading, spacing: PocketSpace.xs) {
                     if store.isLocal {
                         Text("En este iPhone").font(PocketFont.headline)
-                        Text("Guarda notas y recordatorios en ISyPocket. Para recibir solicitudes por iMessage, vincula tu servidor en Ajustes.")
+                        Text("Tus notas y recordatorios se guardan aquí.")
                             .font(PocketFont.callout)
                             .foregroundStyle(PocketPalette.textSecondary)
+                        if let manageLink {
+                            Button("Conectar iMessage", action: manageLink)
+                                .font(PocketFont.callout.weight(.semibold))
+                                .foregroundStyle(PocketPalette.accent)
+                                .frame(minHeight: PocketSpace.tap)
+                        }
                     } else {
                         Text("Escríbele por iMessage").font(PocketFont.headline)
                         Text("Pide una tarea y consulta aquí los permisos pendientes.")
@@ -114,7 +137,7 @@ public struct PocketHomeView: View {
 
     private var composer: some View {
         HStack(spacing: PocketSpace.s) {
-            TextField("O pídelo aquí…", text: $draft, axis: .vertical)
+            TextField("Pídele algo a ISyPocket…", text: $draft, axis: .vertical)
                 .lineLimit(1...4)
                 .focused($composing)
                 .font(PocketFont.body)
@@ -148,7 +171,11 @@ public struct PocketHomeView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: PocketSpace.s) {
                     ForEach(suggestions, id: \.0) { suggestion in
-                        PocketChip(suggestion.0, symbol: suggestion.1) { draft = suggestion.0 }
+                        PocketChip(suggestion.0, symbol: suggestion.1) {
+                            guidance = nil
+                            draft = suggestion.0
+                            composing = true
+                        }
                     }
                 }
             }
@@ -184,9 +211,23 @@ public struct PocketHomeView: View {
     }
 
     @ViewBuilder
+    private var activeTasks: some View {
+        let running = store.tasks.filter { $0.status == .running || $0.status == .received }
+        if !running.isEmpty {
+            PocketSectionHeader("En curso")
+            ForEach(running) { task in
+                NavigationLink(value: task) { PocketTaskRow(task: task) }
+                    .buttonStyle(.plain)
+            }
+        }
+    }
+
+    @ViewBuilder
     private var recent: some View {
         PocketSectionHeader("Recientes")
-        let items = Array(store.tasks.prefix(3))
+        let items = Array(store.tasks.filter {
+            $0.status != .running && $0.status != .received && $0.status != .awaitingApproval
+        }.prefix(3))
         if items.isEmpty {
             PocketCard {
                 PocketMessageView(symbol: "sparkles", title: "Todavía nada por aquí",
@@ -209,6 +250,14 @@ public struct PocketHomeView: View {
     private func send() {
         let text = draft
         composing = false
+        let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "es"))
+        if store.isLocal && ["hola", "buenas", "buenos dias", "que puedes hacer", "ayuda"].contains(normalized) {
+            guidance = "Puedo guardar una nota, anotarte un recordatorio o buscar en tus notas. Prueba «Nota: mi próxima idea»."
+            draft = ""
+            return
+        }
+        guidance = nil
         Task {
             guard let task = await store.submit(text) else { return }
             if draft == text { draft = "" }

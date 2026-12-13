@@ -291,6 +291,7 @@ extension Date {
     var pocketRelative: String {
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .full
+        formatter.locale = Locale(identifier: "es")
         return formatter.localizedString(for: self, relativeTo: Date())
     }
 }
