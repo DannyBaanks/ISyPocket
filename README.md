@@ -1,4 +1,32 @@
-# iSyCode Móvil
+# ISyPocket
+
+**Tu agente personal, a un mensaje de distancia.** Pide una tarea por iMessage con Linq, aprueba una acción concreta y consulta el recibo. La demo web ofrece un espacio de prueba en Linux.
+
+**Your personal agent, one text away.** Request a task over iMessage with Linq, approve a specific action, and inspect the receipt. The web demo provides a Linux workspace for hands-on testing.
+
+[Abre la demo pública / Open the live demo](https://isypocket.vercel.app)
+
+## Las cuatro compuertas
+
+```text
+01 Solicitud → 02 Plan del agente → 03 Aprobación 1× → 04 Ejecución y recibo
+```
+
+En el simulador 3D, elige un escenario para iniciar la animación. Pulsa **Repetir** para verla de nuevo. La experiencia web usa un sandbox Bubblewrap, mientras que la ruta de iMessage conecta con el flujo de tareas y dispositivos de ISyPocket.
+
+| Integración | Implementación |
+| --- | --- |
+| Linq | [Webhook y rutas](pocket-server/src/server.mjs), [adaptador de mensajes](pocket-server/src/linq.mjs) |
+| Nebius Token Factory | [Selección del proveedor](pocket-server/src/llm_provider.mjs), [planificador](pocket-server/src/planner.mjs) |
+| Bubblewrap | [Sandbox público](pocket-server/src/public_sandbox.mjs), [chat web](site/src/components/LiveSandboxChat.jsx) |
+
+El endpoint público de estado reportó **Adaption / qwen3.8-27b** el 12 de diciembre. Token Factory tiene su propia configuración; consulta [el estado de las integraciones](INTEGRATIONS.md) para distinguir implementación y evidencia.
+
+Para reproducciones locales, consulta la [guía de demo](DEMO.md) y la [app iOS](README.pocket.md). La [base heredada y el delta de Merry Shipmas](BASELINE.md) documentan la procedencia. Licencia [MIT](LICENSE).
+
+---
+
+## Base heredada · iSyCode Móvil
 
 [![iOS Build](https://github.com/DannyBaanks/iSyCodeMovil/actions/workflows/ios-build.yml/badge.svg)](https://github.com/DannyBaanks/iSyCodeMovil/actions/workflows/ios-build.yml)
 [![Android Build](https://github.com/DannyBaanks/iSyCodeMovil/actions/workflows/android.yml/badge.svg)](https://github.com/DannyBaanks/iSyCodeMovil/actions/workflows/android.yml)

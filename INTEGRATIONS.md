@@ -1,39 +1,26 @@
-# INTEGRATIONS — uso real vs. mock
+# Integraciones de ISyPocket
 
-Estado al 2026-12-12. Solo se leyó documentación pública. **No se creó ninguna cuenta, no se usó ninguna credencial ni se gastó ningún crédito.**
+Última revisión del código y del endpoint público el 12 de diciembre de 2026.
 
-| Sponsor | Rol en ISyPocket | Estado |
-|---|---|---|
-| Linq (Main: One Text Away) | Canal iMessage de entrada y salida | LISTO PARA REAL — `LinqSender` y `linq-subscribe.mjs`; falta que Danny lo arranque con su clave |
-| Nebius Token Factory (Power-Up) | Interpreta el mensaje y elige una acción del catálogo | MOCK — falta API key |
-| Shelled AI (Power-Up) | Propuesta: componente Activity/Task Receipt | BLOCKED — no hay docs públicas de API |
+| Integración | Implementación | Evidencia de esta revisión |
+| --- | --- | --- |
+| Linq · One Text Away | [Adaptador](pocket-server/src/linq.mjs), [webhook](pocket-server/src/server.mjs) y [alta de suscripción](pocket-server/scripts/linq-subscribe.mjs) | La entrega por iMessage queda pendiente de una prueba real con un dispositivo autorizado. |
+| Nebius Token Factory | [Resolver de proveedores](pocket-server/src/llm_provider.mjs) y [planificador](pocket-server/src/planner.mjs) | El sitio público reportó Adaption / qwen3.8-27b. Queda pendiente documentar una inferencia real con Token Factory. |
+| Bubblewrap | [Sandbox público](pocket-server/src/public_sandbox.mjs) y [proxy de Vercel](site/api/sandbox-chat.js) | El endpoint público de estado respondió HTTP 200 y reportó Bubblewrap disponible. |
+| Shelled AI | Integración pendiente | Las reglas piden evidencia de una función construida con Shelled y tres líneas privadas de feedback para el sponsor. |
 
 ## Linq
 
-Fuente: https://linqapp.com/hackathon y https://docs.linqapp.com (guías de webhooks y eventos).
-
-- **Acceso:** cuenta sandbox en el dashboard de Linq; entrega API key y un número Linq. *Requiere que Danny la cree.*
-- **Reglas del sandbox:** el usuario escribe primero (inbound-first); el primer mensaje de salida en un chat nuevo no puede llevar links, `reply_to` ni efectos; hasta 100 contactos; el número vive 7 días. Conviene crear la cuenta cerca de la fecha de demo.
-- **Evento de entrada:** `message.received`. En `webhook_version` 2026-02-03: `event_id` y `created_at` arriba; `data.chat.id`, `data.sender_handle`, `data.parts[]` (`type: "text"`, `value`).
-- **Firma:** Standard Webhooks. Headers `webhook-id`, `webhook-timestamp`, `webhook-signature` (`v1,<base64>`). HMAC-SHA256 sobre `{webhook-id}.{webhook-timestamp}.{cuerpo crudo}` con el secreto sin el prefijo `whsec_`, decodificado de base64. Rechazar timestamps de más de 5 minutos; comparar en tiempo constante.
-- **Entrega:** al menos una vez; timeout 10 s; reintentos con backoff hasta 1 h. Deduplicar por `event_id` (los reintentos traen firma nueva, no deduplicar por bytes).
-- **Envío:** `POST https://api.linqapp.com/api/partner/v3/chats/{chatId}/messages`, `Authorization: Bearer <key>`, cuerpo `{"message":{"parts":[{"type":"text","value":"..."}]}}` (referencia de API, método send).
-- **Webhook:** `POST .../v3/webhook-subscriptions` con `target_url` HTTPS y `subscribed_events: ["message.received"]`; devuelve `signing_secret` una sola vez.
-- **Cómo se usa la clave:** la pone Danny en `pocket-server/.linq.env` (ignorado por git, modo 600). Ni el código ni los logs la imprimen.
+El servidor valida la firma Standard Webhooks antes de procesar `message.received`. El servicio de tareas deduplica por ID de evento y el adaptador devuelve el resultado por el mismo chat. Consulta la [guía del servidor](pocket-server/SETUP_GUIDE.md) y la [documentación de Linq](https://docs.linqapp.com).
 
 ## Nebius Token Factory
 
-Fuente: https://docs.tokenfactory.nebius.com/quickstart.md
-
-- API compatible con OpenAI en `https://api.tokenfactory.nebius.com/v1/`, con `Authorization: Bearer $NEBIUS_API_KEY`.
-- Uso previsto: un solo llamado por mensaje, con presupuesto de tokens fijo, que devuelve una acción tipada de un catálogo cerrado. El modelo nunca recibe shell ni acceso libre al dispositivo.
-- **Pendiente:** confirmar qué modelos soportan tool calling o salida JSON estructurada; elegir modelo; key de Danny.
+El proveedor usa la API compatible con OpenAI. Se selecciona con `NEBIUS_API_KEY`, `NEBIUS_MODEL` y `NEBIUS_ALLOW_SPEND=1`. El Power-Up pide que la app use modelos abiertos mediante Token Factory. El brief del challenge tiene precedencia sobre las reglas generales. Consulta el [evento](https://merryshipmas.com/), las [reglas oficiales](https://www.merryshipmas.com/rules) y la [documentación de Nebius](https://docs.tokenfactory.nebius.com/quickstart.md).
 
 ## Shelled AI
 
-- Lo único público que encontré es una ficha de startup (Shelled AI, de WebASI) que lo describe como plataforma de orquestación de agentes, sin documentación de API.
-- **Necesito de Danny:** el playbook del sponsor en Merry Shipmas (qué cuenta como uso válido) y el acceso. Sin eso no se integra ni se afirma uso.
+El recibo de ISyPocket verifica una acción de la app. El feedback privado de Shelled se entrega al sponsor junto con evidencia de uso. Consulta las [reglas oficiales](https://www.merryshipmas.com/rules).
 
-## Evento
+## Disponibilidad del sandbox público
 
-- Merry Shipmas (NERDCONF), 12–20 dic 2026 según su ficha en Get on Board; premios en créditos Nebius y OpenAI. La ficha no publica reglas de entrega ni política sobre código previo: hay que leerlas en la página del evento antes de entregar. Por eso `BASELINE.md` separa lo preexistente del delta.
+Vercel consulta al host por la URL privada `POCKET_SANDBOX_UPSTREAM`. Un Quick Tunnel cambia de URL al recrearse. Si se migra a un hostname fijo, actualizar el proxy de Vercel y la suscripción de Linq según corresponda. Comprobar el sandbox en [su endpoint público de estado](https://isypocket.vercel.app/api/sandbox-status).

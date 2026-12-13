@@ -4,7 +4,7 @@
 
 **EN:** Your personal agent, one text away. Text it over iMessage; ISyPocket proposes one action from a closed catalogue, you approve it on your iPhone, and you get a verifiable receipt. Derived from iSyCode Mobile (see `BASELINE.md`).
 
-> Estado / Status (2026-12-12): interfaz G1 con **datos de demostración**. Linq, Nebius y el dispositivo real aún no están conectados. / G1 UI on **demo data**. Linq, Nebius and the real device are not wired yet.
+> La galería y la vista previa de esta guía usan datos de demostración. Consulta [la portada de ISyPocket](README.md) para el sitio público y las integraciones.
 
 ![Galería](docs/pocket/screenshots/gallery.png)
 
