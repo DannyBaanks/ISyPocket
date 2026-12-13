@@ -70,16 +70,19 @@ export class AutonomousSandboxAgent {
   async #nextStep(messages) {
     if (this.stepRunner) return this.stepRunner(messages);
     if (!this.apiKey || !this.model) {
-      return { tool: "done", summary: "Agente autónomo requiere un LLM activo (Nebius o NVIDIA NIM fixture) para ejecutar tareas libres en el sandbox." };
+      return { tool: "done", summary: "Agente autónomo requiere un LLM activo (Nebius o un endpoint OpenAI-compatible) para ejecutar tareas libres en el sandbox." };
     }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     if (typeof timer.unref === "function") timer.unref();
     try {
-      const res = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
+      const headers = { "content-type": "application/json" };
+      if (this.apiKey && this.apiKey !== "local-no-key") headers.authorization = `Bearer ${this.apiKey}`;
+      const endpoint = `${String(this.baseUrl).replace(/\/+$/, "")}/chat/completions`;
+      const res = await this.fetchImpl(endpoint, {
         method: "POST",
         signal: controller.signal,
-        headers: { "content-type": "application/json", authorization: `Bearer ${this.apiKey}` },
+        headers,
         body: JSON.stringify({
           model: this.model,
           max_tokens: this.maxTokens,

@@ -75,10 +75,13 @@ export class ConversationalResponder {
       const timer = setTimeout(() => controller.abort(), this.timeoutMs);
       if (typeof timer.unref === "function") timer.unref();
       try {
-        const res = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
+        const headers = { "content-type": "application/json" };
+        if (this.apiKey && this.apiKey !== "local-no-key") headers.authorization = `Bearer ${this.apiKey}`;
+        const endpoint = `${String(this.baseUrl).replace(/\/+$/, "")}/chat/completions`;
+        const res = await this.fetchImpl(endpoint, {
           method: "POST",
           signal: controller.signal,
-          headers: { "content-type": "application/json", authorization: `Bearer ${this.apiKey}` },
+          headers,
           body: JSON.stringify({
             model: this.model,
             max_tokens: this.maxTokens,

@@ -72,7 +72,7 @@ export function createPocketServer({ service, webhookSecret, appToken, ownerId, 
     const cors = corsHeaders(req);
     try {
       const url = new URL(req.url, "http://localhost");
-      if (req.method === "OPTIONS" && (url.pathname.startsWith("/api/") || url.pathname === "/openapi.json")) {
+      if (req.method === "OPTIONS" && (url.pathname.startsWith("/api/") || url.pathname.startsWith("/v1/") || url.pathname === "/openapi.json")) {
         res.writeHead(204, cors);
         return res.end();
       }
@@ -119,6 +119,70 @@ export function createPocketServer({ service, webhookSecret, appToken, ownerId, 
             return send(res, st, { error: err.code, message: err.message }, cors);
           }
           throw err;
+        }
+      }
+
+      // OpenAI-compatible Sandbox & Chat API (/v1/models, /v1/chat/completions)
+      if (url.pathname === "/v1/models" || url.pathname === "/v1/chat/completions") {
+        const auth = String(req.headers.authorization ?? "");
+        const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+        if (!sameToken(token, appToken)) return send(res, 401, { error: { message: "Unauthorized", type: "authentication_error" } }, cors);
+        const owned = [...service.devices.values()].find((d) => d.owner === ownerId);
+        const sandboxAgent = owned?.sandboxAgent ?? null;
+        const created = Math.floor(now() / 1000);
+
+        if (req.method === "GET" && url.pathname === "/v1/models") {
+          const data = [];
+          if (sandboxAgent) {
+            data.push({ id: "isypocket-sandbox", object: "model", created, owned_by: "isypocket", description: "Autonomous Sandbox Agent + PocketMCP Hub" });
+          }
+          if (service.chatResponder) {
+            data.push({ id: "isypocket-chat", object: "model", created, owned_by: "isypocket", description: "Contextual Conversational Agent with live state" });
+          }
+          return send(res, 200, { object: "list", data }, cors);
+        }
+
+        if (req.method === "POST" && url.pathname === "/v1/chat/completions") {
+          let body;
+          try { body = JSON.parse((await readBody(req)).toString("utf8")); } catch { return send(res, 400, { error: { message: "Invalid JSON body", type: "invalid_request_error" } }, cors); }
+          const msgs = Array.isArray(body.messages) ? body.messages : [];
+          const lastUser = [...msgs].reverse().find((m) => m && m.role === "user");
+          const prompt = typeof lastUser?.content === "string"
+            ? lastUser.content.trim()
+            : Array.isArray(lastUser?.content)
+              ? lastUser.content.filter((p) => p?.type === "text").map((p) => p.text).join("\n").trim()
+              : "";
+          if (!prompt) return send(res, 400, { error: { message: "Missing user message in messages[]", type: "invalid_request_error" } }, cors);
+
+          const requestedModel = String(body.model || (sandboxAgent ? "isypocket-sandbox" : "isypocket-chat")).trim();
+          const useSandbox = Boolean(sandboxAgent) && (requestedModel === "isypocket-sandbox" || requestedModel.startsWith("sandbox"));
+
+          let content = "";
+          let receiptCode = null;
+          let steps = 0;
+          let provider = null;
+          if (useSandbox) {
+            const resRun = await sandboxAgent.run(prompt);
+            content = resRun?.evidence?.summary || resRun?.reason || "No hubo respuesta del sandbox.";
+            receiptCode = resRun?.evidence?.receiptCode ?? null;
+            steps = resRun?.evidence?.steps ?? 0;
+            provider = sandboxAgent.providerName ?? "nebius";
+          } else if (service.chatResponder) {
+            content = await service.chatResponder.reply({ userId: ownerId, text: prompt });
+            provider = service.chatResponder.providerName ?? "nebius";
+          } else {
+            return send(res, 503, { error: { message: "No sandbox or chat agent enabled on this server", type: "server_error" } }, cors);
+          }
+
+          return send(res, 200, {
+            id: `chatcmpl-isypocket-${created}`,
+            object: "chat.completion",
+            created,
+            model: requestedModel,
+            choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }],
+            usage: { prompt_tokens: Math.ceil(prompt.length / 4), completion_tokens: Math.ceil(content.length / 4), total_tokens: Math.ceil((prompt.length + content.length) / 4) },
+            isypocket: { mode: useSandbox ? "sandbox" : "chat", receiptCode, steps, provider },
+          }, cors);
         }
       }
 

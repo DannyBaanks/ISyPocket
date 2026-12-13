@@ -32,6 +32,7 @@ import { RsaApprovalVault, DEFAULT_VAULT_FILE } from "../src/vault.mjs";
 import { SandboxWorkspace, DEFAULT_SANDBOX_ROOT } from "../src/sandbox.mjs";
 import { AutonomousSandboxAgent } from "../src/agent.mjs";
 import { ConversationalResponder } from "../src/chat.mjs";
+import { resolveLlmProvider } from "../src/llm_provider.mjs";
 import { TaskService } from "../src/tasks.mjs";
 import { createPocketServer } from "../src/server.mjs";
 import { loadLocalEnv } from "../src/env.mjs";
@@ -54,28 +55,24 @@ const ownerHandle = wantsLinq ? env.POCKET_OWNER_HANDLE : "+15550000001"; // fic
 const webhookSecret = env.LINQ_WEBHOOK_SECRET ?? "whsec_" + randomBytes(24).toString("base64");
 const sender = wantsLinq ? new LinqSender({ apiKey: env.LINQ_API_KEY, log: (m) => console.error(m) }) : new RecordingSender();
 
-const wantsNebius = Boolean(env.NEBIUS_API_KEY && env.NEBIUS_MODEL && env.NEBIUS_ALLOW_SPEND === "1");
-const wantsNvidiaFixture = !wantsNebius && Boolean(env.NVIDIA_API_KEY && env.POCKET_NVIDIA_FIXTURE === "1");
-const nvidiaModel = env.POCKET_NVIDIA_MODEL || "nvidia/nemotron-3.5-lightning-30b-a3b";
-const planner = wantsNebius
-  ? new NebiusPlanner({ apiKey: env.NEBIUS_API_KEY, model: env.NEBIUS_MODEL, allowSpend: true })
-  : wantsNvidiaFixture
-    ? new NebiusPlanner({
-        apiKey: env.NVIDIA_API_KEY,
-        model: nvidiaModel,
-        allowSpend: true,
-        baseUrl: "https://integrate.api.nvidia.com/v1",
-        extraBody: { chat_template_kwargs: { enable_thinking: false } },
-        providerName: "nvidia-nim-fixture",
-      })
-    : new MockPlanner();
+const llmProvider = resolveLlmProvider(env);
+const planner = llmProvider.enabled
+  ? new NebiusPlanner({
+      apiKey: llmProvider.apiKey,
+      model: llmProvider.model,
+      allowSpend: true,
+      baseUrl: llmProvider.baseUrl,
+      extraBody: llmProvider.extraBody,
+      providerName: llmProvider.providerName,
+    })
+  : new MockPlanner();
 
 const mockOnly = env.POCKET_MOCK_ONLY === "1";
 const wantsMcp = !mockOnly && env.POCKET_MCP === "1";
 const wantsIsyMcpConsoles = !mockOnly && env.POCKET_ISYMCP_CONSOLES === "1";
 const wantsPocketHub = !mockOnly && env.POCKET_HUB !== "0";
 const wantsGitHubRest = !mockOnly && Boolean(env.GITHUB_TOKEN);
-const wantsSandbox = !mockOnly && env.POCKET_SANDBOX !== "0" && (wantsLinq || wantsPocketHub || wantsMcp || wantsGitHubRest || wantsNebius || wantsNvidiaFixture);
+const wantsSandbox = !mockOnly && env.POCKET_SANDBOX !== "0" && (wantsLinq || wantsPocketHub || wantsMcp || wantsGitHubRest || llmProvider.enabled);
 const autoApproveReads = !mockOnly && env.POCKET_AUTO_APPROVE_READS === "1";
 
 const vault = mockOnly ? null : new RsaApprovalVault({
@@ -96,11 +93,11 @@ const pocketHub = wantsPocketHub
   : null;
 
 const llmAgentOptions = {
-  apiKey: wantsNebius ? env.NEBIUS_API_KEY : wantsNvidiaFixture ? env.NVIDIA_API_KEY : null,
-  model: wantsNebius ? env.NEBIUS_MODEL : wantsNvidiaFixture ? nvidiaModel : null,
-  baseUrl: wantsNebius ? "https://api.tokenfactory.nebius.com/v1" : "https://integrate.api.nvidia.com/v1",
-  extraBody: wantsNvidiaFixture ? { chat_template_kwargs: { enable_thinking: false } } : null,
-  providerName: wantsNebius ? "nebius" : wantsNvidiaFixture ? "nvidia-nim-fixture" : "mock",
+  apiKey: llmProvider.apiKey,
+  model: llmProvider.model,
+  baseUrl: llmProvider.baseUrl,
+  extraBody: llmProvider.extraBody,
+  providerName: llmProvider.providerName,
 };
 
 const sandboxAgent = wantsSandbox
@@ -244,11 +241,7 @@ if (pocketHub) {
 const server = createPocketServer({ service, webhookSecret, appToken, ownerId: "demo-user", profile: { ownerName: "Daniel" } });
 server.listen(port, host, () => {
   const messagingLabel = wantsLinq ? "Linq (real)" : "mock";
-  const plannerLabel = wantsNebius
-    ? `Nebius (${env.NEBIUS_MODEL})`
-    : wantsNvidiaFixture
-      ? `NVIDIA NIM fixture (${nvidiaModel})`
-      : "mock";
+  const plannerLabel = llmProvider.label;
   const connectorParts = [];
   if (pocketHub) {
     const hs = pocketHub.discover();
@@ -267,5 +260,6 @@ server.listen(port, host, () => {
   if (loaded.length) console.log(`Loaded from .linq.env: ${loaded.join(", ")}`);
   if (!env.POCKET_APP_TOKEN) console.log(`App token for this run: ${appToken}`);
   console.log(`ChatGPT Custom GPT OpenAPI: http://${host}:${port}/openapi.json`);
+  console.log(`OpenAI-compatible Sandbox API: http://${host}:${port}/v1/chat/completions`);
   if (host !== "127.0.0.1") console.log("Warning: listening beyond localhost.");
 });

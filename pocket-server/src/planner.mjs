@@ -191,10 +191,13 @@ export class NebiusPlanner {
         ...(this.extraBody ?? {}),
         messages: [{ role: "system", content: system }, { role: "user", content: text.slice(0, 500) }],
       };
-      const res = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
+      const headers = { "content-type": "application/json" };
+      if (this.apiKey && this.apiKey !== "local-no-key") headers.authorization = `Bearer ${this.apiKey}`;
+      const endpoint = `${String(this.baseUrl).replace(/\/+$/, "")}/chat/completions`;
+      const res = await this.fetchImpl(endpoint, {
         method: "POST",
         signal: controller.signal,
-        headers: { "content-type": "application/json", authorization: `Bearer ${this.apiKey}` },
+        headers,
         body: JSON.stringify(payload),
       });
       if (!res.ok) throw new PlannerError(`${this.providerName} HTTP ${res.status}`);

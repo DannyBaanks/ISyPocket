@@ -1270,3 +1270,126 @@ test("TaskService deduplicates concurrent in-flight webhook retries and ignores 
   assert.equal(rStale.outcome, "stale_ignored");
   assert.equal(sender.sent.length, 1, "stale replayed webhook must not spam iMessage");
 });
+
+test("resolveLlmProvider keeps Nebius as Tier-1 primary and supports any OpenAI-compatible cloud or local provider", async () => {
+  const { resolveLlmProvider, NEBIUS_BASE_URL } = await import("../src/llm_provider.mjs");
+
+  // Tier 1: Nebius wins even if OpenAI-compatible vars are also present
+  const t1 = resolveLlmProvider({
+    NEBIUS_API_KEY: "nb-key",
+    NEBIUS_MODEL: "deepseek-ai/DeepSeek-V4.1-Flash-1017-fast",
+    NEBIUS_ALLOW_SPEND: "1",
+    OPENAI_API_KEY: "sk-test",
+    OPENAI_MODEL: "gpt-4o-mini",
+  });
+  assert.equal(t1.tier, "nebius");
+  assert.equal(t1.baseUrl, NEBIUS_BASE_URL);
+  assert.equal(t1.model, "deepseek-ai/DeepSeek-V4.1-Flash-1017-fast");
+
+  // Tier 2a: Cloud OpenAI-compatible (e.g. DeepSeek / OpenRouter / OpenAI) when Nebius spend is off
+  const t2 = resolveLlmProvider({
+    NEBIUS_API_KEY: "nb-key",
+    NEBIUS_MODEL: "Qwen/Qwen3-30B-A3B-Instruct-2507",
+    NEBIUS_ALLOW_SPEND: "0",
+    POCKET_OPENAI_BASE_URL: "https://api.deepseek.com/v1/",
+    POCKET_OPENAI_API_KEY: "sk-ds",
+    POCKET_OPENAI_MODEL: "deepseek-chat",
+    POCKET_OPENAI_PROVIDER_NAME: "deepseek",
+  });
+  assert.equal(t2.tier, "openai_compat");
+  assert.equal(t2.providerName, "deepseek");
+  assert.equal(t2.baseUrl, "https://api.deepseek.com/v1");
+
+  // Tier 2b: Local Ollama / LM Studio (no API key required on localhost)
+  const t2Local = resolveLlmProvider({
+    POCKET_OPENAI_BASE_URL: "http://127.0.0.1:11434/v1",
+    POCKET_OPENAI_MODEL: "qwen2.5-coder:7b",
+  });
+  assert.equal(t2Local.tier, "openai_compat");
+  assert.equal(t2Local.apiKey, "local-no-key");
+  assert.equal(t2Local.enabled, true);
+
+  // Tier 3: NVIDIA NIM fixture fallback
+  const t3 = resolveLlmProvider({ NVIDIA_API_KEY: "nv-key", POCKET_NVIDIA_FIXTURE: "1" });
+  assert.equal(t3.tier, "nvidia_fixture");
+
+  // Tier 4: Mock
+  const t4 = resolveLlmProvider({});
+  assert.equal(t4.tier, "mock");
+  assert.equal(t4.enabled, false);
+});
+
+test("OpenAI-compatible Sandbox API (/v1/models and /v1/chat/completions) requires auth and drives sandbox + chat agents", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const path = await import("node:path");
+  const { SandboxWorkspace } = await import("../src/sandbox.mjs");
+  const { AutonomousSandboxAgent } = await import("../src/agent.mjs");
+  const { ConversationalResponder } = await import("../src/chat.mjs");
+  const { McpDevice } = await import("../src/mcp.mjs");
+
+  const dir = mkdtempSync(path.join(tmpdir(), "isypocket-oai-"));
+  let turn = 0;
+  const sbxAgent = new AutonomousSandboxAgent({
+    workspace: new SandboxWorkspace({ root: dir }),
+    providerName: "nebius",
+    stepRunner: async () => {
+      turn += 1;
+      if (turn === 1) return { tool: "write", path: "hi.txt", content: "OPENAI_SBX_OK" };
+      return { tool: "done", summary: "Creé hi.txt con OPENAI_SBX_OK en el sandbox." };
+    },
+  });
+  const chat = new ConversationalResponder({
+    providerName: "nebius",
+    replyRunner: async ({ text }) => `Chat vivo: recibí "${text}".`,
+  });
+  const dev = new McpDevice({ id: "dev-1", owner: "user-1", sandboxAgent: sbxAgent });
+  const service = new TaskService({
+    identities: new Map([[OWNER, { userId: "user-1", deviceId: "dev-1" }]]),
+    devices: new Map([["dev-1", dev]]),
+    planner: new MockPlanner(),
+    sender: new RecordingSender(),
+    chatResponder: chat,
+  });
+  const appToken = randomBytes(16).toString("hex");
+  const server = createPocketServer({ service, webhookSecret: SECRET, appToken, ownerId: "user-1", now: () => T0 });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const auth = { authorization: `Bearer ${appToken}`, "content-type": "application/json" };
+
+  try {
+    // 1) Auth required
+    const unauth = await fetch(`${base}/v1/models`);
+    assert.equal(unauth.status, 401);
+
+    // 2) /v1/models lists isypocket-sandbox and isypocket-chat
+    const modelsRes = await (await fetch(`${base}/v1/models`, { headers: auth })).json();
+    assert.equal(modelsRes.object, "list");
+    const ids = modelsRes.data.map((m) => m.id);
+    assert.ok(ids.includes("isypocket-sandbox"));
+    assert.ok(ids.includes("isypocket-chat"));
+
+    // 3) /v1/chat/completions with isypocket-sandbox runs real sandbox agent
+    const sbxRes = await (await fetch(`${base}/v1/chat/completions`, {
+      method: "POST",
+      headers: auth,
+      body: JSON.stringify({ model: "isypocket-sandbox", messages: [{ role: "user", content: "Crea hi.txt" }] }),
+    })).json();
+    assert.equal(sbxRes.object, "chat.completion");
+    assert.match(sbxRes.choices[0].message.content, /OPENAI_SBX_OK/);
+    assert.equal(sbxRes.isypocket.mode, "sandbox");
+    assert.match(sbxRes.isypocket.receiptCode, /^SBX-/);
+
+    // 4) /v1/chat/completions with isypocket-chat runs conversational responder
+    const chatRes = await (await fetch(`${base}/v1/chat/completions`, {
+      method: "POST",
+      headers: auth,
+      body: JSON.stringify({ model: "isypocket-chat", messages: [{ role: "user", content: "Hola sandbox" }] }),
+    })).json();
+    assert.equal(chatRes.isypocket.mode, "chat");
+    assert.match(chatRes.choices[0].message.content, /Hola sandbox/);
+  } finally {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
