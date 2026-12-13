@@ -37,6 +37,7 @@ import { TaskService } from "../src/tasks.mjs";
 import { createPocketServer } from "../src/server.mjs";
 import { loadLocalEnv } from "../src/env.mjs";
 import { trackShipmasUser } from "../src/shipmas.mjs";
+import { PublicSandboxService } from "../src/public_sandbox.mjs";
 
 const env = process.env;
 const loaded = env.POCKET_MOCK_ONLY === "1" ? [] : loadLocalEnv();
@@ -239,6 +240,18 @@ if (pocketHub) {
   pocketHub.attachRuntime({ heartbeat, subagents, consoles });
   heartbeat.start();
 }
+const publicProxySecret = (!mockOnly && env.POCKET_PUBLIC_PROXY_SECRET && env.POCKET_PUBLIC_PROXY_SECRET.length >= 16)
+  ? env.POCKET_PUBLIC_PROXY_SECRET
+  : null;
+const publicSandbox = publicProxySecret
+  ? new PublicSandboxService({
+      ...llmAgentOptions,
+      limitUsd: Number(env.POCKET_PUBLIC_BUDGET_USD ?? 20),
+      inputUsdPer1M: Number(env.POCKET_PUBLIC_INPUT_USD_PER_1M ?? 0.5),
+      outputUsdPer1M: Number(env.POCKET_PUBLIC_OUTPUT_USD_PER_1M ?? 1.5),
+    })
+  : null;
+
 const server = createPocketServer({
   service,
   webhookSecret,
@@ -246,6 +259,8 @@ const server = createPocketServer({
   ownerId: "demo-user",
   profile: { ownerName: "Daniel" },
   trackUser: mockOnly ? null : trackShipmasUser,
+  publicSandbox,
+  publicProxySecret,
 });
 server.listen(port, host, () => {
   const messagingLabel = wantsLinq ? "Linq (real)" : "mock";
@@ -265,7 +280,8 @@ server.listen(port, host, () => {
   const vaultLabel = vaultSt ? (vaultSt.configured ? `RSA-2048 (${vaultSt.expired ? "EXPIRED" : `${vaultSt.daysRemaining}d left`})` : "RSA-2048 (sin frase)") : "off";
   const conInfo = consoles ? ` · consoles(${consoles.statusSync().backend}): [${consoles.statusSync().availableAgents.join(",") || "none"}]` : "";
   const shipmasLabel = !mockOnly && env.MS_INGEST_KEY ? "on (isypocket-933ae3)" : "off";
-  console.log(`ISyPocket server on http://${host}:${port} · messaging: ${messagingLabel} · planner: ${plannerLabel} · executor: ${executorLabel} · vault: ${vaultLabel} · shipmas: ${shipmasLabel}${conInfo}`);
+  const publicLabel = publicSandbox ? `on (bwrap, $${publicSandbox.ledger.limitUsd.toFixed(2)} cap)` : "off";
+  console.log(`ISyPocket server on http://${host}:${port} · messaging: ${messagingLabel} · planner: ${plannerLabel} · executor: ${executorLabel} · vault: ${vaultLabel} · shipmas: ${shipmasLabel} · public-sandbox: ${publicLabel}${conInfo}`);
   if (loaded.length) console.log(`Loaded from .linq.env: ${loaded.join(", ")}`);
   if (!env.POCKET_APP_TOKEN) console.log(`App token for this run: ${appToken}`);
   console.log(`ChatGPT Custom GPT OpenAPI: http://${host}:${port}/openapi.json`);

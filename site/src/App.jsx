@@ -13,6 +13,7 @@ import {
   Terminal,
 } from "lucide-react";
 import PocketScene3D from "./components/PocketScene3D";
+import LiveSandboxChat from "./components/LiveSandboxChat";
 import {
   API_ENDPOINTS,
   CATALOG_ACTIONS,
@@ -125,6 +126,7 @@ export default function App() {
           </a>
 
           <nav className="nav-links" aria-label="Navegación principal">
+            <a href="#sandbox-vivo">Probar en vivo</a>
             <a href="#flujo">Flujo verificado</a>
             <a href="#catalogo">Catálogo e iOS</a>
             <a href="#proveedores">Proveedores LLM</a>
@@ -277,6 +279,9 @@ export default function App() {
             </div>
           </div>
         </section>
+
+        {/* LIVE BUBBLEWRAP SANDBOX CHAT */}
+        <LiveSandboxChat />
 
         {/* SECTION 1: 4-STAGE PIPELINE */}
         <section id="flujo" className="doc-section">

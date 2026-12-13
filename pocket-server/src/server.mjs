@@ -23,6 +23,7 @@ import { ConsoleError } from "./consoles.mjs";
 import { buildOpenApiSpec } from "./openapi.mjs";
 import { appSnapshot } from "./appapi.mjs";
 import { trackShipmasUser } from "./shipmas.mjs";
+import { PublicSandboxError } from "./public_sandbox.mjs";
 
 const MAX_BODY = 64 * 1024;
 
@@ -46,11 +47,12 @@ function corsHeaders(req) {
   const allowed = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)
     || /^https:\/\/([a-z0-9-]+\.)?shelled\.ai$/.test(origin)
     || /^https:\/\/(chatgpt\.com|chat\.openai\.com)$/.test(origin)
+    || /^https:\/\/(isypocket|site-flame-five-60)\.vercel\.app$/.test(origin)
     || (process.env.POCKET_CORS_ORIGIN && origin === process.env.POCKET_CORS_ORIGIN);
   if (!allowed) return {};
   return {
     "access-control-allow-origin": origin,
-    "access-control-allow-headers": "authorization, content-type",
+    "access-control-allow-headers": "authorization, content-type, x-pocket-public-key",
     "access-control-allow-methods": "GET, POST, OPTIONS",
     "vary": "Origin",
   };
@@ -67,7 +69,7 @@ function sameToken(given, expected) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-export function createPocketServer({ service, webhookSecret, appToken, ownerId, profile = {}, now = () => Date.now(), trackUser = trackShipmasUser }) {
+export function createPocketServer({ service, webhookSecret, appToken, ownerId, profile = {}, now = () => Date.now(), trackUser = trackShipmasUser, publicSandbox = null, publicProxySecret = null }) {
   if (!appToken || appToken.length < 16) throw new Error("appToken must be at least 16 chars");
   return createServer(async (req, res) => {
     const cors = corsHeaders(req);
@@ -97,6 +99,40 @@ export function createPocketServer({ service, webhookSecret, appToken, ownerId, 
         if (typeof trackUser === "function") void trackUser(msg.sender);
         const result = await service.handleInbound(msg);
         return send(res, 200, { outcome: result.outcome, duplicate: !!result.duplicate });
+      }
+
+      // Public Bubblewrap Sandbox Chat endpoints (authenticated by shared Vercel proxy secret, never appToken)
+      if (url.pathname === "/api/public/status" || url.pathname === "/api/public/chat") {
+        if (!publicSandbox || !publicProxySecret || publicProxySecret.length < 16) {
+          return send(res, 404, { error: "public_sandbox_disabled" }, cors);
+        }
+        const givenSecret = String(req.headers["x-pocket-public-key"] ?? "");
+        if (!sameToken(givenSecret, publicProxySecret)) {
+          return send(res, 401, { error: "unauthorized_proxy" }, cors);
+        }
+        if (req.method === "GET" && url.pathname === "/api/public/status") {
+          return send(res, 200, publicSandbox.status(), cors);
+        }
+        if (req.method === "POST" && url.pathname === "/api/public/chat") {
+          let body;
+          try { body = JSON.parse((await readBody(req)).toString("utf8")); } catch { return send(res, 400, { error: "bad_json" }, cors); }
+          const fwd = String(req.headers["x-forwarded-for"] ?? req.socket?.remoteAddress ?? "unknown").split(",")[0].trim();
+          try {
+            const out = await publicSandbox.chat({
+              sessionId: body.sessionId,
+              message: body.message,
+              history: body.history,
+              ip: fwd,
+            });
+            return send(res, 200, out, cors);
+          } catch (err) {
+            if (err instanceof PublicSandboxError) {
+              return send(res, err.status || 400, { error: err.code, message: err.message, budget: publicSandbox.ledger.snapshot() }, cors);
+            }
+            throw err;
+          }
+        }
+        return send(res, 405, { error: "method_not_allowed" }, cors);
       }
 
       // Bidirectional Heartbeat wakeup endpoint (authenticated by per-watch one-time wakeToken, not appToken)

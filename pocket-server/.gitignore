@@ -6,3 +6,5 @@
 .pocket-wake/
 .pocket-hub.local.json
 .sandbox-workspace/
+.public-sandbox/
+.public-budget.json
