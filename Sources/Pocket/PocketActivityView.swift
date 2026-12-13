@@ -111,14 +111,20 @@ public struct PocketReceiptView: View {
                     Label("Comprobante", systemImage: "checkmark.seal.fill")
                         .font(PocketFont.headline)
                         .foregroundStyle(PocketPalette.accent)
-                    Text(evidence.summary).font(PocketFont.body)
+                    Text(evidence.summary).font(PocketFont.body).textSelection(.enabled)
                     HStack {
                         Text(evidence.receiptCode).font(PocketFont.mono)
                         Spacer()
                         Text(evidence.recordedAt, style: .time).font(PocketFont.caption)
                     }
                     .foregroundStyle(PocketPalette.textSecondary)
-                    Text("El recibo no guarda contenido privado, solo qué se hizo y cuándo.")
+                    if evidence.simulated == true || evidence.receiptCode.hasPrefix("DEMO-") {
+                        Label("Resultado simulado", systemImage: "theatermasks")
+                            .foregroundStyle(PocketPalette.attention)
+                    }
+                    ShareLink(item: evidence.receiptCode) {
+                        Label("Compartir código", systemImage: "square.and.arrow.up")
+                    }
                         .font(PocketFont.caption)
                         .foregroundStyle(PocketPalette.textSecondary)
                 }
@@ -154,15 +160,13 @@ public struct PocketReceiptView: View {
             result.append(Step(title: "Espera tu OK", detail: "Nada se hace sin tu aprobación", state: .current))
         case .running:
             result.append(Step(title: "Propuesta", detail: proposal, state: .done))
-            result.append(Step(title: "Aprobado por ti", detail: nil, state: .done))
-            result.append(Step(title: "Haciéndolo en tu iPhone", detail: nil, state: .current))
+            result.append(Step(title: task.queued == true ? "En espera de conexión" : "En curso",
+                               detail: task.note, state: .current))
         case .completed:
-            result.append(Step(title: "Propuesta", detail: proposal, state: .done))
-            result.append(Step(title: "Aprobado por ti", detail: nil, state: .done))
-            result.append(Step(title: "Hecho en \(store.device(id: task.deviceID)?.name ?? "tu iPhone")", detail: nil, state: .done))
-            if task.channel == .iMessage {
-                result.append(Step(title: "Te respondimos por mensaje", detail: nil, state: .done))
-            }
+            if let proposal { result.append(Step(title: "Propuesta", detail: proposal, state: .done)) }
+            if store.isLocal { result.append(Step(title: "Aprobado por ti", detail: nil, state: .done)) }
+            result.append(Step(title: store.isLocal ? "Hecho en este iPhone" : "Resultado recibido",
+                               detail: nil, state: .done))
         case .denied:
             if let proposal { result.append(Step(title: "Propuesta", detail: proposal, state: .done)) }
             result.append(Step(title: "No se hizo", detail: task.note, state: .stopped))

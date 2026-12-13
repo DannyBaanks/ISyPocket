@@ -7,13 +7,16 @@ public struct PocketRootView: View {
     @StateObject private var store: PocketStore
     @State private var tab: Tab = .home
     @Binding var appearance: String
-    var openAdvanced: () -> Void
+    @Environment(\.scenePhase) private var phase
+    var manageLink: (() -> Void)?
+    var openAdvanced: (() -> Void)?
 
     public init(source: PocketDataSource = MockPocketDataSource(),
                 appearance: Binding<String>,
-                openAdvanced: @escaping () -> Void = {}) {
+                manageLink: (() -> Void)? = nil, openAdvanced: (() -> Void)? = nil) {
         _store = StateObject(wrappedValue: PocketStore(source: source))
         _appearance = appearance
+        self.manageLink = manageLink
         self.openAdvanced = openAdvanced
     }
 
@@ -29,15 +32,22 @@ public struct PocketRootView: View {
                 .tabItem { Label("Permisos", systemImage: "hand.raised") }
                 .badge(store.pendingApprovals.count)
                 .tag(Tab.approvals)
-            PocketDevicesView(store: store)
+            PocketDevicesView(store: store, manageLink: manageLink)
                 .tabItem { Label("Dispositivos", systemImage: "iphone") }
                 .tag(Tab.devices)
-            PocketSettingsView(store: store, appearance: $appearance, openAdvanced: openAdvanced)
+            PocketSettingsView(store: store, appearance: $appearance, manageLink: manageLink, openAdvanced: openAdvanced)
                 .tabItem { Label("Ajustes", systemImage: "gearshape") }
                 .tag(Tab.settings)
         }
         .tint(PocketPalette.accent)
-        .task { await store.refresh() }
+        .task(id: phase) {
+            guard phase == .active else { return }
+            repeat {
+                await store.refresh()
+                if !store.isRemote && !store.isLocal { return }
+                try? await Task.sleep(nanoseconds: 8_000_000_000)
+            } while !Task.isCancelled
+        }
         .alert("No se pudo completar", isPresented: Binding(
             get: { store.lastError != nil },
             set: { if !$0 { store.lastError = nil } }

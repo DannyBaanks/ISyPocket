@@ -3,7 +3,12 @@ import SwiftUI
 public struct PocketDevicesView: View {
     @ObservedObject var store: PocketStore
 
-    public init(store: PocketStore) { self.store = store }
+    var manageLink: (() -> Void)?
+
+    public init(store: PocketStore, manageLink: (() -> Void)? = nil) {
+        self.store = store
+        self.manageLink = manageLink
+    }
 
     public var body: some View {
         NavigationStack {
@@ -18,17 +23,16 @@ public struct PocketDevicesView: View {
                         } else {
                             ForEach(devices) { PocketDeviceCard(device: $0) }
                         }
-                        Button {
-                            // G2: pairing flow (reuses the existing Secure Enclave pairing).
-                        } label: {
-                            Label("Vincular un iPhone", systemImage: "plus")
+                        if let manageLink {
+                            Button(action: manageLink) {
+                                Label(store.isRemote ? "Gestionar servidor" : "Vincular servidor", systemImage: "link")
+                            }
+                            .buttonStyle(PocketSecondaryButtonStyle())
                         }
-                        .buttonStyle(PocketSecondaryButtonStyle())
-                        .disabled(true)
-                        .accessibilityHint("Disponible cuando el vínculo real esté listo")
-                        Text("Vincular todavía no está disponible en esta versión de demostración.")
-                            .font(PocketFont.caption)
-                            .foregroundStyle(PocketPalette.textSecondary)
+                        if store.isRemote && store.tasks.contains(where: { $0.queued == true }) {
+                            Button("Reintentar tareas en espera") { Task { await store.retryQueued() } }
+                                .disabled(store.retrying)
+                        }
                     }
                     .padding(PocketSpace.l)
                 }
@@ -71,7 +75,7 @@ public struct PocketDeviceCard: View {
                         .foregroundStyle(PocketPalette.textSecondary)
                 }
                 Divider().overlay(PocketPalette.border)
-                Text("Puede hacer, siempre con tu OK").font(PocketFont.caption).foregroundStyle(PocketPalette.textSecondary)
+                Text("Acciones del catálogo").font(PocketFont.caption).foregroundStyle(PocketPalette.textSecondary)
                 ForEach(device.allowedActions, id: \.self) { kind in
                     Label(kind.title, systemImage: kind.symbol).font(PocketFont.callout)
                 }

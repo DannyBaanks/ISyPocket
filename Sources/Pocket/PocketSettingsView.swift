@@ -3,11 +3,13 @@ import SwiftUI
 public struct PocketSettingsView: View {
     @ObservedObject var store: PocketStore
     @Binding var appearance: String
-    var openAdvanced: () -> Void
+    var manageLink: (() -> Void)?
+    var openAdvanced: (() -> Void)?
 
-    public init(store: PocketStore, appearance: Binding<String>, openAdvanced: @escaping () -> Void) {
+    public init(store: PocketStore, appearance: Binding<String>, manageLink: (() -> Void)? = nil, openAdvanced: (() -> Void)?) {
         self.store = store
         self._appearance = appearance
+        self.manageLink = manageLink
         self.openAdvanced = openAdvanced
     }
 
@@ -20,13 +22,17 @@ public struct PocketSettingsView: View {
                         .listRowInsets(EdgeInsets())
                 }
                 Section("Conexión") {
+                    if let manageLink {
+                        Button(action: manageLink) {
+                            Label(store.isRemote ? "Gestionar servidor" : "Vincular servidor", systemImage: "link")
+                        }
+                    }
                     statusRow("iMessage (Linq)", symbol: "message", state: store.snapshot?.messaging ?? .notConfigured)
-                    statusRow("Planificador (Nebius)", symbol: "sparkles", state: store.snapshot?.planner ?? .notConfigured)
+                    statusRow(store.snapshot?.plannerName ?? "Planificador", symbol: "sparkles", state: store.snapshot?.planner ?? .notConfigured)
                 }
                 Section {
-                    Label("Solo guardamos qué pediste, qué se hizo y cuándo.", systemImage: "lock")
-                    Label("Tus mensajes no se usan para entrenar modelos.", systemImage: "hand.raised")
-                    Label("Cada acción necesita tu OK, una vez.", systemImage: "checkmark.shield")
+                    Label(store.isLocal ? "Datos guardados en este iPhone." : "El servidor procesa las solicitudes y devuelve la actividad.", systemImage: "lock")
+                    Label("Revisa la acción antes de aprobarla.", systemImage: "checkmark.shield")
                 } header: {
                     Text("Privacidad")
                 }
@@ -38,13 +44,13 @@ public struct PocketSettingsView: View {
                         Text("Oscuro").tag("dark")
                     }
                 }
-                Section {
-                    Button(action: openAdvanced) {
-                        Label("Modo avanzado", systemImage: "wrench.and.screwdriver")
+                if let openAdvanced {
+                    Section {
+                        Button(action: openAdvanced) {
+                            Label("Modo avanzado", systemImage: "wrench.and.screwdriver")
+                        }
+                        .frame(minHeight: PocketSpace.tap)
                     }
-                    .frame(minHeight: PocketSpace.tap)
-                } footer: {
-                    Text("Abre las herramientas completas de iSyCode: modelos locales, agentes, conexiones y más.")
                 }
                 Section("Acerca de") {
                     LabeledContent("Versión", value: "0.1 · Merry Shipmas")

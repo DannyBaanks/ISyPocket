@@ -4,6 +4,8 @@ import SwiftUI
 public struct PocketApprovalsView: View {
     @ObservedObject var store: PocketStore
 
+    @State private var receipt: PocketTask?
+
     public init(store: PocketStore) { self.store = store }
 
     public var body: some View {
@@ -18,7 +20,9 @@ public struct PocketApprovalsView: View {
                                               message: "Cuando ISyPocket quiera hacer algo en tu iPhone, te lo pedirá aquí primero.")
                         } else {
                             ForEach(pending, id: \.approval.id) { item in
-                                PocketApprovalCard(store: store, approval: item.approval, task: item.task)
+                                PocketApprovalCard(store: store, approval: item.approval, task: item.task) { result in
+                                    receipt = result
+                                }
                             }
                         }
                         rules
@@ -29,6 +33,16 @@ public struct PocketApprovalsView: View {
             .background(PocketPalette.background.ignoresSafeArea())
             .refreshable { await store.refresh() }
             .navigationTitle("Permisos")
+            .sheet(item: $receipt) { task in
+                NavigationStack {
+                    PocketReceiptView(store: store, taskID: task.id)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Listo") { receipt = nil }
+                            }
+                        }
+                }
+            }
         }
     }
 
@@ -55,7 +69,11 @@ public struct PocketApprovalCard: View {
     let approval: PocketApproval
     let task: PocketTask
 
-    public init(store: PocketStore, approval: PocketApproval, task: PocketTask) {
+    let showReceipt: (PocketTask) -> Void
+
+    public init(store: PocketStore, approval: PocketApproval, task: PocketTask,
+                showReceipt: @escaping (PocketTask) -> Void = { _ in }) {
+        self.showReceipt = showReceipt
         self.store = store
         self.approval = approval
         self.task = task
@@ -95,7 +113,7 @@ public struct PocketApprovalCard: View {
                         Label(store.device(id: task.deviceID)?.name ?? "Tu iPhone", systemImage: "iphone")
                             .font(PocketFont.callout)
                             .foregroundStyle(PocketPalette.textSecondary)
-                        ForEach(action.kind.wontDo, id: \.self) { line in
+                        ForEach(store.isLocal ? ["Solo usa los datos de ISyPocket en este iPhone"] : action.kind.wontDo, id: \.self) { line in
                             Label(line, systemImage: "minus.circle")
                                 .font(PocketFont.caption)
                                 .foregroundStyle(PocketPalette.textSecondary)
@@ -108,9 +126,13 @@ public struct PocketApprovalCard: View {
                     Button("Denegar") { Task { await store.decide(taskID: task.id, approve: false) } }
                         .buttonStyle(PocketSecondaryButtonStyle())
                     Button {
-                        Task { await store.decide(taskID: task.id, approve: true) }
+                        Task {
+                            await store.decide(taskID: task.id, approve: true)
+                            if let result = store.tasks.first(where: { $0.id == task.id }),
+                               result.status != .awaitingApproval { showReceipt(result) }
+                        }
                     } label: {
-                        if busy { ProgressView().tint(PocketPalette.onAccent) } else { Text("Aprobar") }
+                        if busy { ProgressView().tint(PocketPalette.onAccent) } else { Text("Aprobar 1×") }
                     }
                     .buttonStyle(PocketPrimaryButtonStyle())
                 }

@@ -5,6 +5,7 @@ public struct PocketHomeView: View {
     var openApprovals: () -> Void
     var openActivity: () -> Void
     @State private var draft = ""
+    @State private var selectedTask: PocketTask?
     @FocusState private var composing: Bool
 
     public init(store: PocketStore, openApprovals: @escaping () -> Void, openActivity: @escaping () -> Void) {
@@ -13,11 +14,18 @@ public struct PocketHomeView: View {
         self.openActivity = openActivity
     }
 
-    private let suggestions: [(String, String)] = [
+    private var suggestions: [(String, String)] {
+        if store.isLocal {
+            return [("Prepara una nota de prueba", "note.text"), ("Ver mis notas", "book"),
+                    ("Recuérdame comprar café", "checklist"), ("¿Qué tengo pendiente?", "list.bullet"),
+                    ("Resume mi actividad", "text.alignleft")]
+        }
+        return [
         ("Prepara una nota de prueba", "note.text"),
         ("Abre mi pantalla de demo", "rectangle.on.rectangle"),
         ("¿Qué tengo pendiente?", "text.alignleft"),
-    ]
+        ]
+    }
 
     public var body: some View {
         NavigationStack {
@@ -39,6 +47,16 @@ public struct PocketHomeView: View {
             .refreshable { await store.refresh() }
             .navigationTitle("Inicio")
             .navigationBarTitleDisplayMode(.inline)
+            .sheet(item: $selectedTask) { task in
+                NavigationStack {
+                    PocketReceiptView(store: store, taskID: task.id)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Listo") { selectedTask = nil }
+                            }
+                        }
+                }
+            }
             .navigationDestination(for: PocketTask.self) { task in
                 PocketReceiptView(store: store, taskID: task.id)
             }
@@ -67,14 +85,27 @@ public struct PocketHomeView: View {
                     .background(PocketPalette.accent, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: PocketSpace.xs) {
-                    Text("Escríbele por iMessage").font(PocketFont.headline)
-                    Text("Manda un mensaje con lo que necesitas. Te pediremos tu OK aquí antes de hacer nada.")
-                        .font(PocketFont.callout)
-                        .foregroundStyle(PocketPalette.textSecondary)
-                    Text(store.snapshot?.pocketNumberLabel ?? "")
-                        .font(PocketFont.mono)
-                        .foregroundStyle(PocketPalette.accent)
-                        .padding(.top, PocketSpace.xs)
+                    if store.isLocal {
+                        Text("En este iPhone").font(PocketFont.headline)
+                        Text("Guarda notas y recordatorios en ISyPocket. Para recibir solicitudes por iMessage, vincula tu servidor en Ajustes.")
+                            .font(PocketFont.callout)
+                            .foregroundStyle(PocketPalette.textSecondary)
+                    } else {
+                        Text("Escríbele por iMessage").font(PocketFont.headline)
+                        Text("Pide una tarea y consulta aquí los permisos pendientes.")
+                            .font(PocketFont.callout)
+                            .foregroundStyle(PocketPalette.textSecondary)
+                        let number = store.snapshot?.pocketNumberLabel ?? ""
+                        if store.snapshot?.messaging == .live,
+                           number.range(of: #"^\+[1-9][0-9]{6,14}$"#, options: .regularExpression) != nil,
+                           let url = URL(string: "sms:\(number)") {
+                            Link(number, destination: url).font(PocketFont.mono)
+                                .foregroundStyle(PocketPalette.accent)
+                                .accessibilityLabel("Abrir Mensajes con \(number)")
+                        } else {
+                            Text(number).font(PocketFont.mono).foregroundStyle(PocketPalette.textSecondary)
+                        }
+                    }
                 }
             }
             .foregroundStyle(PocketPalette.textPrimary)
@@ -96,13 +127,16 @@ public struct PocketHomeView: View {
                 .submitLabel(.send)
                 .onSubmit(send)
             Button(action: send) {
-                Image(systemName: "arrow.up")
+                Group {
+                    if store.submitting { ProgressView().tint(PocketPalette.onAccent) }
+                    else { Image(systemName: "arrow.up") }
+                }
                     .font(.headline)
                     .foregroundStyle(PocketPalette.onAccent)
                     .frame(width: PocketSpace.tap + 4, height: PocketSpace.tap + 4)
                     .background(PocketPalette.accent, in: Circle())
             }
-            .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
+            .disabled(store.submitting || draft.trimmingCharacters(in: .whitespaces).isEmpty)
             .opacity(draft.trimmingCharacters(in: .whitespaces).isEmpty ? 0.45 : 1)
             .accessibilityLabel("Enviar solicitud")
         }
@@ -174,9 +208,13 @@ public struct PocketHomeView: View {
 
     private func send() {
         let text = draft
-        draft = ""
         composing = false
-        Task { await store.submit(text) }
+        Task {
+            guard let task = await store.submit(text) else { return }
+            if draft == text { draft = "" }
+            if task.status == .awaitingApproval { openApprovals() }
+            else { selectedTask = task }
+        }
     }
 }
 
