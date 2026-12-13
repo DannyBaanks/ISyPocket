@@ -15,6 +15,25 @@ struct LinuxCheck {
             print("FAIL set ISYPOCKET_SERVER and ISYPOCKET_TOKEN"); exit(1)
         }
 
+        if env["POCKET_CHECK_HUB"] == "1" {
+            let start = try await source.load()
+            check(start.devices.first?.connection == .connected && !start.isDemoData, "PocketMCP connected")
+            let request = try await source.submit(request: "Crea una nota \"Café de prueba\"")
+            let pending = try await source.load()
+            check(pending.approvals.contains { $0.taskID == request.id }, "server permission pending")
+            let result = try await source.decide(taskID: request.id, approve: true)
+            check(result.displayStatus == .completed, "server note completed")
+            let snapshot = try await source.load()
+            let item = snapshot.tasks.first { $0.id == request.id }
+            check(item?.evidence?.simulated == false && item?.evidence?.summary.contains("Café de prueba") == true,
+                  "real note receipt in activity")
+            let denied = try await source.submit(request: "Crea una nota \"Descartar\"")
+            _ = try await source.load()
+            let rejected = try await source.decide(taskID: denied.id, approve: false)
+            check(rejected.status == .denied && rejected.evidence == nil, "rejection has no receipt")
+            return
+        }
+
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }
         let local = PocketLocalDataSource(file: file)
