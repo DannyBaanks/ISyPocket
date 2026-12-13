@@ -44,7 +44,7 @@ function buildTaskArgs(agentName, text) {
     return args;
   }
   if (agentName === "claude") return ["-p", text];
-  if (agentName === "agy") return ["-p", "--mode", "accept-edits", text];
+  if (agentName === "agy") return ["--mode", "accept-edits", "-p", text];
   if (agentName === "opencode") return ["run", text];
   if (agentName === "gemini") return ["-p", text];
   return [text];
