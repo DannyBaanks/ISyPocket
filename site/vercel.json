@@ -8,6 +8,9 @@
       "maxDuration": 60,
       "includeFiles": "src/data/recorded-primes.json"
     },
+    "api/health.js": {
+      "includeFiles": "src/data/recorded-primes.json"
+    },
     "api/*.js": {
       "maxDuration": 60
     }
