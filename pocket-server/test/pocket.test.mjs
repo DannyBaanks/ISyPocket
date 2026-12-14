@@ -63,6 +63,26 @@ test("parseInbound reads text parts and ignores other events", () => {
   assert.equal(parseInbound({ event_type: "message.delivered", data: {} }), null);
 });
 
+test("START welcomes only linked senders once and never approves or plans a task", async () => {
+  const { service, sender, dev } = setup();
+  const send = (id, text, from = OWNER) =>
+    service.handleInbound(parseInbound(inbound(text, { eventId: id, sender: from })));
+  assert.equal((await send("unknown", "START", "+15550000003")).outcome, "unlinked");
+  assert.equal(sender.sent.length, 0);
+  assert.equal((await send("wrong-device", "START", "+15550000002")).outcome, "no_device");
+  assert.equal((await send("start", " start ")).outcome, "introduced");
+  assert.match(sender.sent.at(-1).text, /Crea una nota.*\nSend .*Create a note/);
+  assert.equal((await send("start", "START")).duplicate, true);
+  assert.equal(sender.sent.length, 2);
+  assert.equal(service.tasks.size, 0);
+  const task = await send("note", "Create a note called Demo");
+  assert.equal(task.outcome, "awaiting_approval");
+  assert.equal((await send("again", "START")).outcome, "introduced");
+  assert.equal(service.tasks.size, 1);
+  assert.equal(service.tasks.get(task.taskId).approval.used, false);
+  assert.equal(dev.executed.length, 0);
+});
+
 // --- Planner -----------------------------------------------------------------
 
 test("planner only returns catalogue actions", async () => {

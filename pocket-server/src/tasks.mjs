@@ -113,6 +113,19 @@ export class TaskService {
       return { outcome: "rate_limited" };
     }
 
+    // START is a linked sender's introduction, never a task or a passphrase.
+    if (msg.chatId && msg.channel !== "app" && /^start$/i.test(String(msg.text ?? "").trim())) {
+      if (this.devices.get(identity.deviceId)?.owner !== identity.userId) {
+        await this.#notify(msg.chatId, "No encuentro un iPhone tuyo vinculado.");
+        return { outcome: "no_device" };
+      }
+      await this.#notify(msg.chatId, [
+        'ISyPocket · Envía «Crea una nota "Demo"». Revisa el plan en la app y aprueba una vez para recibir el recibo.',
+        'Send “Create a note called Demo”. Review the plan in the app and approve once to get your receipt.',
+      ].join("\n"));
+      return { outcome: "introduced" };
+    }
+
     // --- Vault RSA + YOLO flow (never stores or logs passphrases) ---
     if (this.vault && msg.channel !== "app") {
       const lower = String(msg.text ?? "").trim().toLowerCase();
