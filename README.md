@@ -33,6 +33,8 @@ Para reproducciones locales, consulta la [guía de demo](DEMO.md) y la [app iOS]
 [![Android Build](https://github.com/DannyBaanks/iSyCodeMovil/actions/workflows/android.yml/badge.svg)](https://github.com/DannyBaanks/iSyCodeMovil/actions/workflows/android.yml)
 [![GUS Model Catalog](https://github.com/DannyBaanks/iSyCodeMovil/actions/workflows/gus-catalog.yml/badge.svg)](https://github.com/DannyBaanks/iSyCodeMovil/actions/workflows/gus-catalog.yml)
 
+> **ISyPocket · Merry Shipmas** — [Pruebas con Shelled AI / Shelled QA report](docs/pocket/shelled/README.md) · 14 dic 2026. Intentamos implementar la verificación local de recibos. El informe documenta los bloqueos y el caso independiente de `HOLA`.
+
 Cliente móvil nativo para iOS (SwiftUI + `llama.cpp` + `pocketpy` v2.2.0 + WDA / ISyMCP) para conversar con agentes de IA, ejecutar modelos locales o en la nube, crear tus propios agentes con contratos `.isyagent.json`, automatizar tareas en el iPhone o conectarte de forma segura a tu computadora.
 
 > **Importante:** iSyCode Móvil **no** ejecuta el binario de escritorio de OpenCode en iOS (iOS prohíbe `fork`/`exec`, PTYs e intérpretes arbitrarios del sistema). Todo lo que corre en el dispositivo está implementado de forma nativa en Swift/C dentro de los límites de iOS (`docs/OPENCODE_COMPAT.md`, `docs/IOS_LIMITATIONS.md`).

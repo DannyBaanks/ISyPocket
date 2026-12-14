@@ -1,0 +1,84 @@
+Shelled AI · ISyPocket · 2026-12-14
+Selected excerpts transcribed from the builder's chat and browser evidence.
+Labels in brackets are editorial. Intervening lines, account details, run IDs
+and unrelated browser content are omitted. This is not a full platform export.
+
+[A. Receipt verification request]
+Improve ISyPocket by implementing a complete client-side
+receipt verification experience.
+
+Read SHELLED.md for the detailed requirements.
+
+Allow users to verify downloaded execution receipts using
+SHA-256 directly in their browser, without uploading files.
+
+Integrate it with both Luxor live executions and recorded
+demo receipts.
+
+Preserve the existing premium visual identity, dark and
+light themes, Spanish and English support.
+
+Make the experience beautiful, mobile-friendly and
+accessible. Include clear integrity verification states,
+smooth transitions and automated tests.
+
+Implement the feature, run the tests and build the project.
+Return the modified source code and a summary of your changes.
+
+Do not deploy or request API credentials.
+
+[Prompt Wizard, selected lines]
+Model: nvidia/nemotron-3-ultra-550b-a55b:free
+Preserve every explicit requirement and acceptance check from the source prompt while creating the required application from scratch.
+Initialize React 18 + TypeScript + Vite project with Tailwind CSS (dark mode class strategy), i18next (es/en namespaces), Framer Motion, Vitest, Playwright, ESLint/Prettier
+
+[Session message]
+A stable authenticated session is required for durable project work.
+
+[Continuous mode, selected messages in order]
+Cloud run was not found.
+SUPERLOOPER CHECKPOINT RECOVERY 1/3
+Cloud run was not found.
+SUPERLOOPER CHECKPOINT RECOVERY 2/3
+Cloud run was not found.
+SUPERLOOPER CHECKPOINT RECOVERY 3/3
+Cloud run was not found.
+
+[Separate provider message visible in the workspace]
+The goal remains unfinished; task or product verification is still pending.
+OpenRouter rate limit reached. Retry after 4:48 PM.
+
+[B. Independent greeting case, project generation]
+Model: claude-sonnet-4-6
+Original request:
+
+HOLA
+
+[Prompt Wizard, selected line]
+Create App.jsx with a single functional component that renders a centered page with a friendly heading that says "Hola! What would you like to build today?" in large bold text.
+
+[Run and change review]
+Run ended. Source changes saved. Preview unverified.
+code · App.jsx
+code · App.css
+Review · +93 -300 · 1 risk signal
+
+[Verifier]
+Preview rendered. Interaction verification is unavailable: The operation was aborted due to timeout
+Source changes are preserved. Retry verification against this revision; do not rewrite project code based on this verifier failure.
+
+[Browser receipt, selected fields]
+Source revision: preview-14jasb9-3dn
+Entrypoint: App.jsx
+Route: /
+Collected: 2026-12-14T17:12:54.536Z
+Rendered: yes
+Title: Preview
+Visible landmark: ¡Hola! What would you like to build today?
+Viewport: 390x844
+DOM: 11 elements, 312 visible text characters, 1 headings, main=yes
+Semantic sections: 0
+Interactions: 0 interactive elements
+Horizontal overflow: no
+Runtime errors:
+- none
