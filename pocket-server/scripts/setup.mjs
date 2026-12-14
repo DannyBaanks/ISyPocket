@@ -36,22 +36,14 @@ try {
   if (linqKey) setLocalEnv("LINQ_API_KEY", linqKey);
   if (ownerHandle) setLocalEnv("POCKET_OWNER_HANDLE", ownerHandle);
 
-  console.log("\n2) Planificador LLM (Nebius Token Factory o NVIDIA NIM temporal)");
-  console.log("   Nebius key en https://studio.nebius.com (recomendado para producción/hackathon).");
-  const nebiusKey = await ask("   NEBIUS_API_KEY", process.env.NEBIUS_API_KEY, { secret: true });
-  if (nebiusKey) {
-    setLocalEnv("NEBIUS_API_KEY", nebiusKey);
-    const nebiusModel = await ask("   NEBIUS_MODEL", process.env.NEBIUS_MODEL, { defaultValue: "Qwen/Qwen3-30B-A3B-Instruct-2507" });
-    setLocalEnv("NEBIUS_MODEL", nebiusModel);
-    const spend = await ask("   ¿Autorizar gasto de tokens en Nebius ahora? (1=sí, 0=no)", process.env.NEBIUS_ALLOW_SPEND, { defaultValue: "1" });
-    setLocalEnv("NEBIUS_ALLOW_SPEND", spend === "1" ? "1" : "0");
-  } else {
-    const useNim = await ask("   ¿Usar NVIDIA NIM (NVIDIA_API_KEY) como fixture temporal? (1=sí, 0=no)", process.env.POCKET_NVIDIA_FIXTURE, { defaultValue: "0" });
-    if (useNim === "1") {
-      const nimKey = await ask("   NVIDIA_API_KEY (deja Enter si ya está en tu shell)", process.env.NVIDIA_API_KEY, { secret: true });
-      if (nimKey && nimKey !== process.env.NVIDIA_API_KEY) setLocalEnv("NVIDIA_API_KEY", nimKey);
-      setLocalEnv("POCKET_NVIDIA_FIXTURE", "1");
-    }
+  console.log("\n2) Planificador compatible con OpenAI");
+  const model = await ask("   POCKET_OPENAI_MODEL", process.env.POCKET_OPENAI_MODEL);
+  if (model) {
+    const base = await ask("   POCKET_OPENAI_BASE_URL", process.env.POCKET_OPENAI_BASE_URL, { defaultValue: "https://api.openai.com/v1" });
+    const key = await ask("   POCKET_OPENAI_API_KEY", process.env.POCKET_OPENAI_API_KEY, { secret: true });
+    setLocalEnv("POCKET_OPENAI_MODEL", model);
+    setLocalEnv("POCKET_OPENAI_BASE_URL", base);
+    if (key) setLocalEnv("POCKET_OPENAI_API_KEY", key);
   }
 
   console.log("\n3) Conectores MCP y GitHub (allowlist cerrada, sin shell)");

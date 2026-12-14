@@ -1271,22 +1271,22 @@ test("TaskService deduplicates concurrent in-flight webhook retries and ignores 
   assert.equal(sender.sent.length, 1, "stale replayed webhook must not spam iMessage");
 });
 
-test("resolveLlmProvider keeps Nebius as Tier-1 primary and supports any OpenAI-compatible cloud or local provider", async () => {
+test("resolveLlmProvider prefers OpenAI-compatible endpoints and requires explicit legacy Nebius opt-in", async () => {
   const { resolveLlmProvider, NEBIUS_BASE_URL } = await import("../src/llm_provider.mjs");
 
-  // Tier 1: Nebius wins even if OpenAI-compatible vars are also present
-  const t1 = resolveLlmProvider({
+  const legacy = {
     NEBIUS_API_KEY: "nb-key",
-    NEBIUS_MODEL: "deepseek-ai/DeepSeek-V4.1-Flash-1017-fast",
+    NEBIUS_MODEL: "old-model",
     NEBIUS_ALLOW_SPEND: "1",
-    OPENAI_API_KEY: "sk-test",
-    OPENAI_MODEL: "gpt-4o-mini",
-  });
-  assert.equal(t1.tier, "nebius");
-  assert.equal(t1.baseUrl, NEBIUS_BASE_URL);
-  assert.equal(t1.model, "deepseek-ai/DeepSeek-V4.1-Flash-1017-fast");
+  };
+  assert.equal(resolveLlmProvider(legacy).tier, "mock");
+  const selectedLegacy = { ...legacy, POCKET_LEGACY_PROVIDER: "nebius" };
+  assert.equal(resolveLlmProvider(selectedLegacy).baseUrl, NEBIUS_BASE_URL);
+  assert.equal(resolveLlmProvider({ ...selectedLegacy, NEBIUS_ALLOW_SPEND: "0" }).tier, "mock");
+  assert.equal(resolveLlmProvider({
+    ...selectedLegacy, OPENAI_API_KEY: "sk-test", OPENAI_MODEL: "gpt-4o-mini",
+  }).tier, "openai_compat");
 
-  // Tier 2a: Cloud OpenAI-compatible (e.g. DeepSeek / OpenRouter / OpenAI) when Nebius spend is off
   const t2 = resolveLlmProvider({
     NEBIUS_API_KEY: "nb-key",
     NEBIUS_MODEL: "Qwen/Qwen3-30B-A3B-Instruct-2507",

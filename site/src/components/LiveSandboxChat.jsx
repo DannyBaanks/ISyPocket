@@ -14,6 +14,7 @@ import {
   Terminal,
 } from "lucide-react";
 
+import LuxorPrimes from "./LuxorPrimes";
 import RecordedSandboxRun from "./RecordedSandboxRun";
 
 const QUICK_PROMPTS = [
@@ -350,6 +351,7 @@ export default function LiveSandboxChat({ english = false }) {
             {!isOnline && <button type="button" className="copy-btn" onClick={loadStatus}><RefreshCw size={14} /> {t("Reintentar conexión", "Retry connection")}</button>}
           </div>
 
+          <LuxorPrimes english={english} />
           <RecordedSandboxRun english={english} />
           <div className="sandbox-workbench">
             {/* Chat Column */}

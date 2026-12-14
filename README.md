@@ -17,10 +17,11 @@ En el simulador 3D, elige un escenario para iniciar la animación. Pulsa **Repet
 | Integración | Implementación |
 | --- | --- |
 | Linq | [Webhook y rutas](pocket-server/src/server.mjs), [adaptador de mensajes](pocket-server/src/linq.mjs) |
-| Nebius Token Factory | [Selección del proveedor](pocket-server/src/llm_provider.mjs), [planificador](pocket-server/src/planner.mjs) |
+| Modelos compatibles con OpenAI | [Selección del proveedor](pocket-server/src/llm_provider.mjs), [planificador](pocket-server/src/planner.mjs) |
+| Luxor Agent Cloud | [Demo en una VM efímera](site/api/sandbox-luxor.js) |
 | Bubblewrap | [Sandbox público](pocket-server/src/public_sandbox.mjs), [chat web](site/src/components/LiveSandboxChat.jsx) |
 
-El endpoint público de estado reportó **Adaption / qwen3.8-27b** el 12 de diciembre. Token Factory tiene su propia configuración; consulta [el estado de las integraciones](INTEGRATIONS.md) para distinguir implementación y evidencia.
+El servidor prioriza el proveedor compatible con OpenAI configurado por el operador. Nebius queda como respaldo legado con selección explícita. El recorrido de los 20 primos usa Luxor para ejecutar Python desde Vercel cuando está habilitado. Consulta [las integraciones](INTEGRATIONS.md).
 
 Para reproducciones locales, consulta la [guía de demo](DEMO.md) y la [app iOS](README.pocket.md). La [base heredada y el delta de Merry Shipmas](BASELINE.md) documentan la procedencia. Licencia [MIT](LICENSE).
 

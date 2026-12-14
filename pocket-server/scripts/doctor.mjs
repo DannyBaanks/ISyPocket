@@ -9,6 +9,8 @@ import { defaultMcpSocket } from "../src/mcp.mjs";
 import { RsaApprovalVault, DEFAULT_VAULT_FILE } from "../src/vault.mjs";
 import { DEFAULT_SANDBOX_ROOT } from "../src/sandbox.mjs";
 
+import { resolveLlmProvider } from "../src/llm_provider.mjs";
+
 const loaded = loadLocalEnv();
 const env = process.env;
 const port = Number(env.POCKET_PORT ?? 8787);
@@ -77,20 +79,9 @@ if (env.LINQ_API_KEY) {
   row("WARN", "Linq API", "sin LINQ_API_KEY (correrá en modo mock) -> npm run setup");
 }
 
-// Planner connectivity
-if (env.NEBIUS_API_KEY && env.NEBIUS_MODEL && env.NEBIUS_ALLOW_SPEND === "1") {
-  try {
-    const r = await fetch("https://api.tokenfactory.nebius.com/v1/models", { headers: { authorization: `Bearer ${env.NEBIUS_API_KEY}` } });
-    row(r.ok ? "OK" : "FAIL", "Planner Nebius", r.ok ? `activo (${env.NEBIUS_MODEL})` : `HTTP ${r.status}`);
-  } catch {
-    row("FAIL", "Planner Nebius", "error de red");
-  }
-} else if (env.NVIDIA_API_KEY && env.POCKET_NVIDIA_FIXTURE === "1") {
-  row("OK", "Planner (fixture)", `NVIDIA NIM (${env.POCKET_NVIDIA_MODEL || "nvidia/nemotron-3.5-lightning-30b-a3b"})`);
-} else {
-  const note = env.NEBIUS_API_KEY && env.NEBIUS_ALLOW_SPEND !== "1" ? "NEBIUS_ALLOW_SPEND=0 (pausado)" : "modo mock por palabras clave";
-  row("WARN", "Planner LLM", note);
-}
+// Planner selection uses the same resolver as the server.
+const provider = resolveLlmProvider(env);
+row(provider.enabled ? "OK" : "WARN", "Planner LLM", provider.enabled ? provider.label : "modo mock por palabras clave");
 
 // Connectors
 const sockPath = defaultMcpSocket(env);

@@ -5,7 +5,8 @@
 | Integración | Implementación | Evidencia de esta revisión |
 | --- | --- | --- |
 | Linq · One Text Away | [Adaptador](pocket-server/src/linq.mjs), [webhook](pocket-server/src/server.mjs) y [alta de suscripción](pocket-server/scripts/linq-subscribe.mjs) | La entrega por iMessage queda pendiente de una prueba real con un dispositivo autorizado. |
-| Nebius Token Factory | [Resolver de proveedores](pocket-server/src/llm_provider.mjs) y [planificador](pocket-server/src/planner.mjs) | El sitio público reportó Adaption / qwen3.8-27b. Queda pendiente documentar una inferencia real con Token Factory. |
+| Modelos compatibles con OpenAI | [Resolver de proveedores](pocket-server/src/llm_provider.mjs) | Proveedor principal configurable. Nebius queda como respaldo legado. |
+| Luxor Agent Cloud | [Función de Vercel](site/api/sandbox-luxor.js) y [ejecutor](site/server/luxor-run.js) | Demo acotada de los 20 primos. La prueba con una cuenta real requiere configurar la clave y el contador. |
 | Bubblewrap | [Sandbox público](pocket-server/src/public_sandbox.mjs) y [proxy de Vercel](site/api/sandbox-chat.js) | El endpoint público de estado respondió HTTP 200 y reportó Bubblewrap disponible. |
 | Shelled AI | Integración pendiente | Las reglas piden evidencia de una función construida con Shelled y tres líneas privadas de feedback para el sponsor. |
 
@@ -13,9 +14,17 @@
 
 El servidor valida la firma Standard Webhooks antes de procesar `message.received`. El servicio de tareas deduplica por ID de evento y el adaptador devuelve el resultado por el mismo chat. Consulta la [guía del servidor](pocket-server/SETUP_GUIDE.md) y la [documentación de Linq](https://docs.linqapp.com).
 
-## Nebius Token Factory
+## Modelos de lenguaje
 
-El proveedor usa la API compatible con OpenAI. Se selecciona con `NEBIUS_API_KEY`, `NEBIUS_MODEL` y `NEBIUS_ALLOW_SPEND=1`. El Power-Up pide que la app use modelos abiertos mediante Token Factory. El brief del challenge tiene precedencia sobre las reglas generales. Consulta el [evento](https://merryshipmas.com/), las [reglas oficiales](https://www.merryshipmas.com/rules) y la [documentación de Nebius](https://docs.tokenfactory.nebius.com/quickstart.md).
+Configura `POCKET_OPENAI_MODEL`, `POCKET_OPENAI_BASE_URL` y `POCKET_OPENAI_API_KEY` para usar tu proveedor preferido. Las claves y el permiso de gasto de Nebius por sí solos ya no lo activan. El respaldo legado requiere también `POCKET_LEGACY_PROVIDER=nebius`.
+
+## Luxor Agent Cloud
+
+Vercel inicia una VM por ejecución aprobada, escribe el ejemplo fijo de Python y devuelve la salida y el recibo. La VM se configura sin red entrante ni saliente, sin tailnet y sin almacenamiento compartido. Se cierra al terminar y tiene vencimiento de dos minutos como respaldo. La demo Luxor funciona de forma independiente del túnel y del chat de Bubblewrap.
+
+Configura `LUXOR_API_KEY` y `POCKET_LUXOR_ENABLED=1` en Production del proyecto Vercel, junto con una base Upstash Redis conectada que exponga `UPSTASH_REDIS_REST_URL` y `UPSTASH_REDIS_REST_TOKEN` (o sus equivalentes `KV_REST_API_URL` y `KV_REST_API_TOKEN`). El contador admite 25 reservas totales por defecto. Se puede elegir de 1 a 50 con `POCKET_LUXOR_MAX_RUNS`. No se reinicia con el despliegue. Cada reserva cuenta aunque falle la creación de la VM, y una solicitud repetida con la misma aprobación no abre otra VM.
+
+Comprueba que el endpoint `GET /api/sandbox-luxor` indique disponibilidad antes de abrir el panel. El recibo **Resultado real de Luxor** se produce tras el cierre de la VM. Consulta [la documentación del SDK](https://luxor.ai/docs/sandbox/sdk) y [las reglas de Merry Shipmas](https://www.merryshipmas.com/rules).
 
 ## Shelled AI
 

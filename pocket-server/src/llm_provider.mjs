@@ -1,11 +1,6 @@
 // LLM provider resolver for ISyPocket.
-// Priority order (Nebius Token Factory is always Tier-1 primary):
-//   1. Nebius Token Factory: NEBIUS_API_KEY + NEBIUS_MODEL + NEBIUS_ALLOW_SPEND=1
-//   2. Generic OpenAI-compatible endpoint (OpenAI, DeepSeek, OpenRouter, Ollama, LM Studio, vLLM, etc.):
-//      POCKET_OPENAI_MODEL (or OPENAI_MODEL) + POCKET_OPENAI_BASE_URL (or OPENAI_BASE_URL, default https://api.openai.com/v1)
-//      + POCKET_OPENAI_API_KEY (or OPENAI_API_KEY; optional for local localhost/127.0.0.1 endpoints)
-//   3. NVIDIA NIM dev fixture: NVIDIA_API_KEY + POCKET_NVIDIA_FIXTURE=1
-//   4. Safe offline mock mode
+// Prefer the configured OpenAI-compatible endpoint. The optional NVIDIA
+// fixture is next. Nebius is a legacy, explicitly selected fallback.
 
 export const NEBIUS_BASE_URL = "https://api.tokenfactory.nebius.com/v1";
 export const OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1";
@@ -23,25 +18,10 @@ export function isLocalBaseUrl(url) {
 
 /**
  * Resolve active LLM provider config from environment variables.
- * Nebius Token Factory is always Tier-1 when enabled; any OpenAI-compatible
- * endpoint (cloud or local) is supported seamlessly as Tier-2.
+ * Luxor is a sandbox runtime and is configured separately from model inference.
  */
 export function resolveLlmProvider(env = process.env) {
-  // Tier 1: Nebius Token Factory (first-class primary provider)
-  if (env.NEBIUS_API_KEY && env.NEBIUS_MODEL && env.NEBIUS_ALLOW_SPEND === "1") {
-    return {
-      tier: "nebius",
-      providerName: "nebius",
-      label: `Nebius (${env.NEBIUS_MODEL})`,
-      apiKey: env.NEBIUS_API_KEY,
-      model: env.NEBIUS_MODEL,
-      baseUrl: normalizeBaseUrl(env.NEBIUS_BASE_URL, NEBIUS_BASE_URL),
-      extraBody: null,
-      enabled: true,
-    };
-  }
-
-  // Tier 2: Generic OpenAI-compatible endpoint (BYO cloud or local Ollama/vLLM/LM Studio)
+  // Primary: Generic OpenAI-compatible endpoint (BYO cloud or local Ollama/vLLM/LM Studio)
   const openaiModel = (env.POCKET_OPENAI_MODEL || env.OPENAI_MODEL || "").trim();
   const openaiBase = normalizeBaseUrl(env.POCKET_OPENAI_BASE_URL || env.OPENAI_BASE_URL, OPENAI_DEFAULT_BASE_URL);
   const openaiKey = (env.POCKET_OPENAI_API_KEY || env.OPENAI_API_KEY || "").trim();
@@ -61,7 +41,7 @@ export function resolveLlmProvider(env = process.env) {
     };
   }
 
-  // Tier 3: NVIDIA NIM dev fixture (backwards-compatible shorthand)
+  // Optional development fixture: NVIDIA NIM dev fixture (backwards-compatible shorthand)
   if (env.NVIDIA_API_KEY && env.POCKET_NVIDIA_FIXTURE === "1") {
     const model = env.POCKET_NVIDIA_MODEL || DEFAULT_NVIDIA_MODEL;
     return {
@@ -76,14 +56,28 @@ export function resolveLlmProvider(env = process.env) {
     };
   }
 
-  // Tier 4: Offline mock
+  // Legacy fallback: explicit provider selection and spend approval required
+  if (env.POCKET_LEGACY_PROVIDER === "nebius" && env.NEBIUS_API_KEY && env.NEBIUS_MODEL && env.NEBIUS_ALLOW_SPEND === "1") {
+    return {
+      tier: "nebius",
+      providerName: "nebius",
+      label: `Nebius (${env.NEBIUS_MODEL})`,
+      apiKey: env.NEBIUS_API_KEY,
+      model: env.NEBIUS_MODEL,
+      baseUrl: normalizeBaseUrl(env.NEBIUS_BASE_URL, NEBIUS_BASE_URL),
+      extraBody: null,
+      enabled: true,
+    };
+  }
+
+  // Default: Offline mock
   return {
     tier: "mock",
     providerName: "mock",
     label: "mock",
     apiKey: null,
     model: null,
-    baseUrl: NEBIUS_BASE_URL,
+    baseUrl: OPENAI_DEFAULT_BASE_URL,
     extraBody: null,
     enabled: false,
   };

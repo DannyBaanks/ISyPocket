@@ -278,10 +278,10 @@ export const CATALOG_ACTIONS = [
 export const LLM_PROVIDERS = [
   {
     id: "adaption",
-    tier: "Tier 2 · Activo en vivo (:8795)",
+    tier: "Proveedor compatible con OpenAI",
     name: "Adaption Labs",
     model: "qwen3.8-27b",
-    status: "Activo en vivo",
+    status: "Configuración disponible",
     statusTone: "jade",
     baseUrl: "https://api.prod.adaptionlabs.ai/api/v1",
     accentHex: "#4CC79A",
@@ -299,7 +299,7 @@ POCKET_OPENAI_API_KEY=<tu-api-key>`,
   },
   {
     id: "spur",
-    tier: "Tier 2 · Verificado y listo",
+    tier: "Proveedor compatible con OpenAI",
     name: "SPUR Compute",
     model: "spur-glm-5-3",
     status: "Listo para cambio inmediato",
@@ -319,27 +319,28 @@ POCKET_OPENAI_API_KEY=$SPUR_API_KEY`,
   },
   {
     id: "nebius",
-    tier: "Tier 1 · Primario con control de gasto",
+    tier: "Proveedor legado",
     name: "Nebius Token Factory",
     model: "meta-llama / qwen (OpenAI-compat)",
-    status: "Tier 1 · Requiere NEBIUS_ALLOW_SPEND=1",
+    status: "Selección explícita",
     statusTone: "amber",
     baseUrl: "https://api.tokenfactory.nebius.com/v1",
     accentHex: "#F2C14E",
     threeColor: 0xf2c14e,
     highlights: [
-      "Máxima prioridad en resolveLlmProvider cuando se habilita explícitamente",
+      "Disponible como respaldo legado si se selecciona expresamente",
       "Guard de presupuesto integrado: nunca gasta créditos sin NEBIUS_ALLOW_SPEND=1",
       "Compatible con el planner de catálogo cerrado y el agente autónomo del sandbox",
     ],
-    envSnippet: `NEBIUS_ALLOW_SPEND=1
+    envSnippet: `POCKET_LEGACY_PROVIDER=nebius
+NEBIUS_ALLOW_SPEND=1
 NEBIUS_BASE_URL=https://api.tokenfactory.nebius.com/v1
 NEBIUS_MODEL=<modelo-nebius>
 NEBIUS_API_KEY=<tu-nebius-key>`,
   },
   {
     id: "local",
-    tier: "Tier 2 / 3 / 4 · Local y Mock",
+    tier: "Opciones locales y modo de prueba",
     name: "Local / NVIDIA NIM / Mock",
     model: "Ollama · vLLM · Nemotron · MockPlanner",
     status: "Offline-first y sin llave en localhost",

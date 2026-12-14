@@ -5,7 +5,7 @@
 //   LINQ_API_KEY          your Linq key (never printed)
 //   LINQ_WEBHOOK_SECRET   written by scripts/linq-subscribe.mjs
 //   POCKET_OWNER_HANDLE   your own number/handle as Linq reports it (E.164, e.g. +52...)
-// Real Nebius planner (optional; stays mock unless ALL three are set):
+// Legacy Nebius fallback (requires POCKET_LEGACY_PROVIDER=nebius plus all three):
 //   NEBIUS_API_KEY        your Nebius Token Factory key (never printed)
 //   NEBIUS_MODEL          model id (e.g. meta-llama/Meta-Llama-3.1-8B-Instruct)
 //   NEBIUS_ALLOW_SPEND=1  explicit opt-in before any token spend
