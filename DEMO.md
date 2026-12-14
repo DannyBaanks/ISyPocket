@@ -23,3 +23,9 @@ Mensaje para el jurado: ISyPocket es ISyCode Mobile para personas no técnicas. 
 | 40–60 s | Abre el recibo `PKT-…` y su SHA-256. Cierra con el README y los enlaces al webhook, al proveedor y a Bubblewrap. |
 
 El recibo web descarga los bytes de la evidencia como JSON. Calcula su SHA-256 y compáralo con el valor visible en el chat. El resultado de la acción aparece en el campo `result`.
+
+## Demo web para el jurado
+
+La ruta `/?lang=en#sandbox-vivo` abre el recorrido en inglés. En el mismo panel, **Ejecución grabada · Los primeros 20 primos** permite recorrer la solicitud, el plan, las aprobaciones y el recibo con el host desconectado.
+
+La grabación se capturó con el servicio local de ISyPocket, un plan preparado y Bubblewrap real. La [captura](site/src/data/recorded-primes.json) conserva el script, la salida y el recibo. El botón de descarga entrega los bytes originales de la evidencia.

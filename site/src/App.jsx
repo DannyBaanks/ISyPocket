@@ -46,6 +46,23 @@ function CopyButton({ text, label = "Copiar" }) {
 }
 
 export default function App() {
+  const [english, setEnglish] = useState(() => {
+    const query = new URLSearchParams(window.location.search).get("lang");
+    return query === "en";
+  });
+
+  useEffect(() => {
+    document.documentElement.lang = english ? "en" : "es";
+  }, [english]);
+
+  const switchLanguage = () => {
+    const url = new URL(window.location.href);
+    url.searchParams.set("lang", english ? "es" : "en");
+    if (url.hash !== "#sandbox-vivo") url.hash = "";
+    window.history.replaceState(null, "", url);
+    setEnglish(!english);
+  };
+
   const [theme, setTheme] = useState("dark");
   const [scenarioId, setScenarioId] = useState("write-note");
   const [stageIndex, setStageIndex] = useState(3);
@@ -130,35 +147,43 @@ export default function App() {
             <span>ISyPocket</span>
           </a>
 
-          <nav className="nav-links" aria-label="Navegación principal">
-            <a href="#sandbox-vivo">Probar en vivo</a>
-            <a href="#flujo">Flujo verificado</a>
-            <a href="#catalogo">Catálogo e iOS</a>
-            <a href="#proveedores">Proveedores LLM</a>
-            <a href="#hub">PocketMCP Hub</a>
-            <a href="#api">API y arranque</a>
+          <nav className="nav-links" aria-label={english ? "Main navigation" : "Navegación principal"}>
+            <a href="#sandbox-vivo">{english ? "Try the demo" : "Probar la demo"}</a>
+            <a href="#flujo">{english ? "How it works" : "Flujo verificado"}</a>
+            {!english && <>
+              <a href="#catalogo">Catálogo e iOS</a>
+              <a href="#proveedores">Proveedores LLM</a>
+              <a href="#hub">PocketMCP Hub</a>
+              <a href="#api">API y arranque</a>
+            </>}
           </nav>
 
           <div className="topbar-actions">
-            <span className="live-pill" title="Proveedor activo en el servidor local :8795">
-              <span className="pulse-dot" />
-              <span>Adaption qwen3.8-27b</span>
-            </span>
+            <button type="button" className="theme-toggle" onClick={switchLanguage}
+              lang={english ? "es" : "en"}>{english ? "Español" : "English"}</button>
             <button
               type="button"
               className="theme-toggle"
               onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
-              aria-label="Cambiar entre tema Carbón y Marfil"
+              aria-label={english ? "Switch color theme" : "Cambiar entre tema Carbón y Marfil"}
             >
               {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
-              <span>{theme === "dark" ? "Marfil" : "Carbón"}</span>
+              <span>{theme === "dark" ? (english ? "Light" : "Marfil") : (english ? "Dark" : "Carbón")}</span>
             </button>
           </div>
         </div>
       </header>
 
       <main id="inicio">
-        {/* HERO + LIVE 3D THREE.JS STAGE */}
+        {english ? (
+          <section className="hero-section">
+            <div className="container english-overview">
+              <h1 className="hero-title">Your personal agent, one text away.</h1>
+              <p className="hero-lead">Send a request from iMessage, review the proposed action on your iPhone, and get a receipt for what happened.</p>
+              <a href="#sandbox-vivo" className="fire-btn">Try the sandbox</a>
+            </div>
+          </section>
+        ) : (
         <section className="hero-section">
           <div className="container">
             <div className="hero-grid">
@@ -286,10 +311,10 @@ export default function App() {
           </div>
         </section>
 
-        {/* LIVE BUBBLEWRAP SANDBOX CHAT */}
-        <LiveSandboxChat />
+        )}
+        <LiveSandboxChat english={english} />
 
-        {/* SECTION 1: 4-STAGE PIPELINE */}
+        {english ? <EnglishFlow /> : <>
         <section id="flujo" className="doc-section">
           <div className="container">
             <div className="section-header">
@@ -699,14 +724,35 @@ export default function App() {
             </div>
           </div>
         </section>
+        </>}
       </main>
 
       <footer className="site-footer">
         <div className="container footer-inner">
-          <span>ISyPocket · Derivada de iSyCode Móvil · Licencia MIT</span>
-          <span className="mono">Carbón #121413 · Marfil #F7F3EA · Jade #4CC79A</span>
+          <span>{english ? "ISyPocket · Built on iSyCode Móvil · MIT License" : "ISyPocket · Derivada de iSyCode Móvil · Licencia MIT"}</span>
+          <span className="mono">{english ? "Charcoal · Ivory · Jade" : "Carbón · Marfil · Jade"}</span>
         </div>
       </footer>
     </div>
+  );
+}
+
+function EnglishFlow() {
+  const stages = [
+    ["Receive", "ISyPocket verifies the signed Linq webhook for the incoming iMessage."],
+    ["Plan", "A model selects an action from the configured catalog, with the details the user can review."],
+    ["Approve", "The user reviews the action on their iPhone and can issue a one-time approval or reject it."],
+    ["Verify", "The action returns a receipt. The sandbox demo includes the execution result and a SHA-256 digest."],
+  ];
+  return (
+    <section id="flujo" className="doc-section">
+      <div className="container english-overview">
+        <h2>From message to receipt</h2>
+        <ol className="english-flow">
+          {stages.map(([title, detail]) => <li key={title}><strong>{title}</strong><p>{detail}</p></li>)}
+        </ol>
+        <p>The web sandbox runs scripts inside Bubblewrap with networking disabled and a clean environment. The native iPhone app also supports local notes and reminders.</p>
+      </div>
+    </section>
   );
 }

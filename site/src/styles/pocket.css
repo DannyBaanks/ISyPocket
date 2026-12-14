@@ -1798,3 +1798,79 @@ input:focus-visible {
 .workspace-preview .copy-btn, .sandbox-receipt .copy-btn {
   justify-self: start;
 }
+
+.sandbox-status-pill.offline {
+  background: var(--coral-soft);
+  border: 1px solid var(--coral);
+  color: var(--coral);
+}
+
+.sandbox-status-pill.offline .offline-dot {
+  background: var(--coral);
+}
+
+.sandbox-status-pill.checking {
+  color: var(--ink-secondary);
+  border: 1px solid var(--border);
+}
+
+.recorded-run {
+  padding: 14px 22px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.recorded-run summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  cursor: pointer;
+  color: var(--jade);
+  font-weight: 650;
+}
+
+.recorded-run summary::-webkit-details-marker {
+  display: none;
+}
+
+.recorded-content, .recorded-panel {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.recorded-content { padding-bottom: 10px; }
+.recorded-content p { margin: 0; color: var(--ink-secondary); }
+.recorded-content .copy-btn { justify-self: start; }
+.recorded-panel .trace-output { white-space: pre-wrap; }
+
+.recorded-stages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.recorded-stages li {
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 99px;
+  font-size: .85rem;
+  color: var(--ink-secondary);
+}
+
+.recorded-stages [aria-current="step"] {
+  color: var(--jade);
+  border-color: var(--jade-border);
+  background: var(--jade-soft);
+}
+
+.english-overview .hero-title { max-width: 16ch; }
+.english-overview p { max-width: 65ch; }
+.english-overview .fire-btn { display: inline-flex; margin-top: 16px; text-decoration: none; }
+.english-flow { display: grid; gap: 12px; padding-inline-start: 24px; }
+.english-flow p { margin: 0; color: var(--ink-secondary); }

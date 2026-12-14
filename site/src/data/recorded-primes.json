@@ -1,0 +1,11 @@
+{
+  "file": "primos.py",
+  "script": "from math import isqrt\n\nprimes = []\ncandidate = 2\nwhile len(primes) < 20:\n    if all(candidate % d for d in range(2, isqrt(candidate) + 1)):\n        primes.append(candidate)\n    candidate += 1\n\nprint(*primes, sep=\", \")\nprint(sum(primes))\n",
+  "command": "python3 primos.py",
+  "stdout": "2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71\n639",
+  "receipt": {
+    "code": "PKT-F73FCD09",
+    "sha256": "f73fcd09653386fd2fcc2fa33a74f06f8fccc91963c93dc3038d7172710a17cd",
+    "evidence": "{\"id\":\"ace753fe45ebf9badf9f9ce6b428ecfc\",\"time\":\"2026-12-14T03:16:40.699Z\",\"action\":{\"tool\":\"exec\",\"cmd\":\"python3 primos.py\"},\"result\":{\"tool\":\"exec\",\"cmd\":\"python3 primos.py\",\"ok\":true,\"exitCode\":0,\"stdout\":\"2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71\\n639\",\"stderr\":\"\",\"isolation\":\"bubblewrap\"}}"
+  }
+}
