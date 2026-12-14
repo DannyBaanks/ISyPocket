@@ -2,6 +2,8 @@
 
 Documentación visual e interactiva de **ISyPocket** construida con **React + Vite + Three.js + CSS**, sincronizada con los tokens de diseño de `Sources/Pocket/PocketTheme.swift` (Carbón `#121413`, Marfil `#F7F3EA`, Jade `#4CC79A` / `#1F7A5A`).
 
+[Guía de la demo v3 y pruebas sin gastar cupo](GUIA.md)
+
 ## Desarrollo local
 
 ```bash

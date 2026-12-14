@@ -1,6 +1,6 @@
 # ISyPocket · guion de demo (simulado)
 
-Todo lo que se ve está marcado como simulado. Dura unos 2 minutos.
+Este primer recorrido es simulado y dura unos dos minutos. Para la web, consulta la [guía de la demo v3](site/GUIA.md).
 
 1. **Ver el diseño**: abre `docs/pocket/screenshots/gallery.png`, o sirve `preview/` y abre `index.html?screen=home` (también `approvals`, `activity`, `receipt`, `devices`, `settings`; `&theme=dark`; `&state=loading|offline|empty|error`).
 2. **El flujo de punta a punta**:
@@ -26,6 +26,6 @@ El recibo web descarga los bytes de la evidencia como JSON. Calcula su SHA-256 y
 
 ## Demo web para el jurado
 
-La ruta `/?lang=en#sandbox-vivo` abre el recorrido en inglés. En el mismo panel, **Ejecución grabada · Los primeros 20 primos** permite recorrer la solicitud, el plan, las aprobaciones y el recibo con el host desconectado.
+La ruta `/?lang=en#sandbox-vivo` abre el recorrido en inglés. En **Start here**, elige **Watch a recorded run** para recorrer la solicitud, el plan, las aprobaciones y el recibo con el host desconectado. La opción de Luxor comprueba su disponibilidad por separado.
 
 La grabación se capturó con el servicio local de ISyPocket, un plan preparado y Bubblewrap real. La [captura](site/src/data/recorded-primes.json) conserva el script, la salida y el recibo. El botón de descarga entrega los bytes originales de la evidencia.
