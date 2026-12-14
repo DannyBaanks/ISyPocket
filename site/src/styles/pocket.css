@@ -496,6 +496,19 @@ input:focus-visible {
   box-shadow: var(--shadow-lg);
 }
 
+.scene-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  height: 100%;
+  padding: 24px;
+  color: var(--ink-secondary);
+  text-align: center;
+}
+.scene-preview img { min-height: 0; max-width: 100%; object-fit: contain; }
+
 .scene-canvas {
   width: 100%;
   height: 100%;
@@ -1814,24 +1827,84 @@ input:focus-visible {
   border: 1px solid var(--border);
 }
 
-.recorded-run {
-  padding: 14px 22px;
-  border-bottom: 1px solid var(--border);
+/* The demo picker remains usable even if neither live service responds. */
+.demo-start { scroll-margin-top: 70px; padding-block: clamp(28px, 5vw, 80px); }
+.demo-intro {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  align-items: center;
+  gap: clamp(30px, 6vw, 96px);
+}
+.demo-hint { margin: 0; font-size: .96rem; color: var(--jade); }
+.demo-routes h2 { margin-bottom: 14px; font-size: 1.45rem; }
+.demo-routes a {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 16px;
+  padding: 18px 6px;
+  color: var(--ink);
+  text-decoration: none;
+  border-top: 1px solid var(--border-strong);
+}
+.demo-routes a:last-child { border-bottom: 1px solid var(--border-strong); }
+.demo-routes a:hover, .demo-routes a[aria-current] { background: var(--jade-soft); }
+.demo-routes svg { color: var(--jade); }
+.demo-routes a > svg:last-child { color: var(--ink-secondary); }
+.demo-label { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
+.demo-label strong { font-size: 1.08rem; line-height: 1.25; }
+.demo-description { flex-basis: 100%; color: var(--ink-secondary); font-size: .94rem; line-height: 1.4; }
+.demo-state { color: var(--ink-secondary); font-size: .84rem; font-weight: 600; }
+.demo-state[data-live="true"] { color: var(--jade); }
+.demo-state[data-live="true"]::before { content: "● "; font-size: .72em; vertical-align: .1em; }
+.demo-panel, .demo-panel [id] { scroll-margin-top: 82px; }
+.demo-panel { padding-top: 20px; outline: none; }
+.demo-tools { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.demo-tools a, .chat-paused a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--jade);
+  min-height: 40px;
+  font-size: .93rem;
+  text-underline-offset: .2em;
+}
+.demo-panel .section-header { margin: 0 0 20px; gap: 12px; }
+.chat-paused { margin: 0; padding: 12px 22px; }
+.recorded-run, .messages-guide {
+  padding: clamp(16px, 3vw, 36px);
+  border: 1px solid var(--border-strong);
+  border-radius: 20px;
   background: var(--surface);
 }
-
-.recorded-run summary {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 44px;
-  cursor: pointer;
-  color: var(--jade);
-  font-weight: 650;
+.recorded-run h2, .messages-guide h2 {
+  font-size: clamp(1.35rem, 2.5vw, 1.85rem);
+  line-height: 1.2;
+  margin-bottom: 12px;
 }
-
-.recorded-run summary::-webkit-details-marker {
-  display: none;
+.recorded-run h2 svg, .messages-guide code { color: var(--jade); }
+.recorded-run .fire-btn { justify-self: start; }
+.recorded-content > pre { min-width: 0; white-space: pre-wrap; }
+.messages-guide ol { padding-left: 1.4em; }
+.messages-guide li { padding: 6px 0 6px 4px; }
+.messages-guide li::marker { color: var(--jade); font-weight: bold; }
+.messages-guide p { color: var(--ink-secondary); max-width: 70ch; }
+.messages-guide a { text-decoration: none; }
+@media (max-width: 980px) {
+  .demo-intro { grid-template-columns: minmax(0, 1fr); gap: 26px; }
+  .demo-start .hero-title { max-width: 24ch; }
+  .nav-links { display: none; }
+}
+@media (max-width: 560px) {
+  .topbar-inner, .topbar-actions { gap: 6px; }
+  .theme-toggle { padding: 0 10px; }
+  .theme-toggle span { display: none; }
+  .demo-intro .hero-copy { gap: 10px; }
+  .demo-routes a { gap: 10px; padding: 14px 0; }
+  .demo-label strong { font-size: 1rem; }
+  .demo-tools a { font-size: .86rem; }
+  .demo-start .hero-title { font-size: 2rem; }
+  .demo-panel .copy-btn { white-space: normal; height: auto; min-height: 40px; }
 }
 
 .recorded-content, .recorded-panel {
@@ -1869,8 +1942,5 @@ input:focus-visible {
   background: var(--jade-soft);
 }
 
-.english-overview .hero-title { max-width: 16ch; }
-.english-overview p { max-width: 65ch; }
-.english-overview .fire-btn { display: inline-flex; margin-top: 16px; text-decoration: none; }
 .english-flow { display: grid; gap: 12px; padding-inline-start: 24px; }
 .english-flow p { margin: 0; color: var(--ink-secondary); }

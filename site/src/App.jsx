@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { Component, lazy, Suspense, useEffect, useMemo, useState } from "react";
 import {
   Check,
   CheckCircle2,
@@ -12,7 +12,6 @@ import {
   Sun,
   Terminal,
 } from "lucide-react";
-import PocketScene3D from "./components/PocketScene3D";
 import LiveSandboxChat from "./components/LiveSandboxChat";
 import {
   API_ENDPOINTS,
@@ -23,6 +22,24 @@ import {
   PIPELINE_STAGES,
   SIMULATION_SCENARIOS,
 } from "./data/pocketData";
+
+const PocketScene3D = lazy(() => import("./components/PocketScene3D"));
+
+// Keep the demo usable when WebGL is disabled or the optional 3D bundle fails.
+class SceneBoundary extends Component {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+
+  render() {
+    if (this.state.failed) return (
+      <figure className="scene-preview">
+        <img src="/screenshots/approvals-dark.png" alt="Vista previa de una aprobación en ISyPocket" />
+        <figcaption>Vista previa de la app. La escena 3D no está disponible en este navegador.</figcaption>
+      </figure>
+    );
+    return <Suspense fallback={<p>Cargando simulador…</p>}>{this.props.children}</Suspense>;
+  }
+}
 
 function CopyButton({ text, label = "Copiar" }) {
   const [copied, setCopied] = useState(false);
@@ -58,7 +75,7 @@ export default function App() {
   const switchLanguage = () => {
     const url = new URL(window.location.href);
     url.searchParams.set("lang", english ? "es" : "en");
-    if (url.hash !== "#sandbox-vivo") url.hash = "";
+    if (!document.getElementById(url.hash.slice(1))?.closest(".demo-start")) url.hash = "";
     window.history.replaceState(null, "", url);
     setEnglish(!english);
   };
@@ -175,30 +192,18 @@ export default function App() {
       </header>
 
       <main id="inicio">
-        {english ? (
-          <section className="hero-section">
-            <div className="container english-overview">
-              <h1 className="hero-title">Your personal agent, one text away.</h1>
-              <p className="hero-lead">Send a request from iMessage, review the proposed action on your iPhone, and get a receipt for what happened.</p>
-              <a href="#sandbox-vivo" className="fire-btn">Try the sandbox</a>
-            </div>
-          </section>
-        ) : (
+        <LiveSandboxChat english={english} />
+        {!english && (
         <section className="hero-section">
           <div className="container">
             <div className="hero-grid">
               <div className="hero-copy">
-                <h1 className="hero-title">Tu agente personal, a un mensaje de distancia.</h1>
-                <p className="hero-lead">
-                  Escribe por iMessage lo que necesitas. ISyPocket valida la firma de Linq, elige
-                  una sola acción de un catálogo cerrado de 27 herramientas, pide tu aprobación de
-                  un solo uso en el iPhone y entrega un recibo verificable sin guardar tu texto en
-                  los logs.
-                </p>
+                <h2>Simulador 3D de iMessage</h2>
+                <p className="hero-lead">Explora los pasos de una tarea de ejemplo. La animación no envía mensajes ni ejecuta acciones.</p>
 
                 <div className="sim-panel">
                   <div className="sim-panel-head">
-                    <span className="sim-panel-title">Simulador en vivo en la escena 3D</span>
+                    <span className="sim-panel-title">Elige un escenario</span>
                     <span className="sim-hint">Corre al elegir · Arrastra el 3D</span>
                   </div>
 
@@ -266,6 +271,7 @@ export default function App() {
               </div>
 
               <div className="stage-frame">
+                <SceneBoundary>
                 <PocketScene3D
                   scenario={scenario}
                   provider={provider}
@@ -306,13 +312,13 @@ export default function App() {
                     WebGL · Three.js
                   </span>
                 </div>
+                </SceneBoundary>
               </div>
             </div>
           </div>
         </section>
 
         )}
-        <LiveSandboxChat english={english} />
 
         {english ? <EnglishFlow /> : <>
         <section id="flujo" className="doc-section">
@@ -751,7 +757,7 @@ function EnglishFlow() {
         <ol className="english-flow">
           {stages.map(([title, detail]) => <li key={title}><strong>{title}</strong><p>{detail}</p></li>)}
         </ol>
-        <p>The web sandbox runs scripts inside Bubblewrap with networking disabled and a clean environment. The native iPhone app also supports local notes and reminders.</p>
+        <p>The live chat uses Bubblewrap. The fixed Python example runs separately on Luxor. You only need the paired iPhone app for the iMessage approval flow.</p>
       </div>
     </section>
   );

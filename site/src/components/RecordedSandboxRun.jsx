@@ -6,7 +6,7 @@ export default function RecordedSandboxRun({ english }) {
   const [step, setStep] = useState(0);
   const copy = english ? {
     title: "Recorded run · The first 20 primes",
-    description: "Watch a real Bubblewrap run with a scripted plan. The replay works offline.",
+    description: "Watch a real Bubblewrap run with a scripted plan. No new code runs during playback.",
     stages: ["Request", "Plan", "Approval", "Receipt"],
     request: "Write a Python script that prints the first 20 primes and their sum.",
     plan: "The plan proposes writing /workspace/primos.py.",
@@ -17,7 +17,7 @@ export default function RecordedSandboxRun({ english }) {
     evidence: "Download recorded evidence",
   } : {
     title: "Ejecución grabada · Los primeros 20 primos",
-    description: "Mira una ejecución real en Bubblewrap con un plan preparado. La puedes reproducir sin conexión.",
+    description: "Mira una ejecución real en Bubblewrap con un plan preparado. Al reproducirla no se ejecuta código nuevo.",
     stages: ["Solicitud", "Plan", "Aprobación", "Recibo"],
     request: "Escribe un script de Python que imprima los primeros 20 números primos y su suma.",
     plan: "El plan propone escribir /workspace/primos.py.",
@@ -30,8 +30,8 @@ export default function RecordedSandboxRun({ english }) {
   const evidenceUrl = `data:application/json;charset=utf-8,${encodeURIComponent(recording.receipt.evidence)}`;
 
   return (
-    <details className="recorded-run" id="sandbox-recording">
-      <summary><Play size={17} aria-hidden="true" /> {copy.title}</summary>
+    <section className="recorded-run" id="sandbox-recording">
+      <h2><Play size={17} aria-hidden="true" /> {copy.title}</h2>
       <div className="recorded-content">
         <p>{copy.description}</p>
         <ol className="recorded-stages">
@@ -57,6 +57,6 @@ export default function RecordedSandboxRun({ english }) {
           {step === 3 ? copy.restart : copy.next[step]}
         </button>
       </div>
-    </details>
+    </section>
   );
 }

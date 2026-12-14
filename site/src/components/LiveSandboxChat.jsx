@@ -14,8 +14,7 @@ import {
   Terminal,
 } from "lucide-react";
 
-import LuxorPrimes from "./LuxorPrimes";
-import RecordedSandboxRun from "./RecordedSandboxRun";
+import DemoStart from "./DemoStart";
 
 const QUICK_PROMPTS = [
   {
@@ -300,13 +299,12 @@ export default function LiveSandboxChat({ english = false }) {
   const budget = status?.budget;
   const isOnline = hostReady(status) && !statusError;
   const secondsLeft = approval ? Math.max(0, Math.ceil((approval.expiresAt - now) / 1000)) : 0;
-  const availability = checking ? "checking" : isOnline ? "online" : "offline";
+  const availability = checking ? "checking" : isOnline && !budget?.exhausted ? "online" : "offline";
   const blocked = !isOnline || sending || preflight || opening || Boolean(secondsLeft) || budget?.exhausted;
 
 
   return (
-    <section id="sandbox-vivo" className="doc-section">
-      <div className="container">
+    <DemoStart english={english} checking={checking} chatReady={isOnline && !budget?.exhausted}>
         <div className="section-header">
           <h2>{t("Prueba el agente en Bubblewrap", "Try the agent in Bubblewrap")}</h2>
           <p>
@@ -316,16 +314,22 @@ export default function LiveSandboxChat({ english = false }) {
         </div>
 
         <div className="sandbox-live-shell">
-          {/* Top Telemetry & Budget Bar */}
+          {!checking && (!isOnline || budget?.exhausted) && (
+            <p className="chat-paused" role="status">
+              {budget?.exhausted ? t("Se agotó el presupuesto del chat.", "The chat budget has been used up.")
+                : t("El chat está en pausa. Luxor funciona por separado.", "Chat is paused. Luxor runs separately.")}
+              {" "}<a href="#sandbox-vivo">{t("Consultar opciones", "Check options")}</a>
+            </p>
+          )}
           <div className="sandbox-telemetry">
             <div className="telemetry-left">
               <span role="status" className={`sandbox-status-pill ${availability}`}>
-                <span className={isOnline ? "pulse-dot" : "offline-dot"} />
+                <span className={availability === "online" ? "pulse-dot" : "offline-dot"} />
                 <span>
-                  {isOnline
+                  {availability === "online"
                     ? `${t("En vivo", "Live")} · ${status.provider?.name ?? "LLM"} (${status.provider?.model ?? "—"})`
                     : checking ? t("Comprobando conexión…", "Checking connection…")
-                    : t("Sandbox fuera de línea", "Sandbox offline")}
+                    : t("Chat en pausa", "Chat paused")}
                 </span>
               </span>
               <span className="sandbox-sec-pill mono">
@@ -351,9 +355,7 @@ export default function LiveSandboxChat({ english = false }) {
             {!isOnline && <button type="button" className="copy-btn" onClick={loadStatus}><RefreshCw size={14} /> {t("Reintentar conexión", "Retry connection")}</button>}
           </div>
 
-          <LuxorPrimes english={english} />
-          <RecordedSandboxRun english={english} />
-          <div className="sandbox-workbench">
+          {(isOnline || messages.length > 0) && <div className="sandbox-workbench">
             {/* Chat Column */}
             <div className="sandbox-chat-col">
               <div className="sandbox-quick-prompts">
@@ -473,7 +475,7 @@ export default function LiveSandboxChat({ english = false }) {
                 <div className="sandbox-approval" aria-label={t("Permiso de un solo uso", "One-time approval")}>
                   <div className="sandbox-approval-head">
                     <strong>{approval.action.tool === "write" ? t("Escribir archivo", "Write file") : t("Ejecutar comando", "Run command")}</strong>
-                    <span>{secondsLeft ? `Vence en ${secondsLeft} s` : "Permiso vencido"}</span>
+                    <span>{secondsLeft ? t(`Vence en ${secondsLeft} s`, `Expires in ${secondsLeft}s`) : t("Permiso vencido", "Approval expired")}</span>
                   </div>
                   {approval.action.path && <code>/workspace/{approval.action.path}</code>}
                   <pre className="trace-output"><code>{approval.action.content ?? approval.action.cmd}</code></pre>
@@ -606,10 +608,9 @@ export default function LiveSandboxChat({ english = false }) {
                 </ul>
               </div>
             </aside>
-          </div>
+          </div>}
         </div>
-      </div>
-    </section>
+    </DemoStart>
   );
 }
 
