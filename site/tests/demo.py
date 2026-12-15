@@ -44,7 +44,8 @@ with sync_playwright() as pw:
     chat, luxor, success = False, True, False
     page.goto(BASE + "?lang=en#sandbox-vivo", wait_until="networkidle")
     routes = page.locator(".demo-routes")
-    expect(routes).to_contain_text("Paused")
+    expect(routes).to_contain_text("Chat paused")
+    expect(routes.locator("[data-state=paused]")).to_be_visible()
     expect(routes).to_contain_text("Live")
     routes.get_by_text("Chat with the agent").click()
     expect(page.locator("#sandbox-chat").get_by_text("Retry connection")).to_be_visible()
@@ -104,9 +105,39 @@ with sync_playwright() as pw:
           return type.startsWith('webgl') ? null : get.call(this, type, ...rest);
         };
     """)
-    page.goto(BASE + "#sandbox-recording", wait_until="networkidle")
+    page.goto(BASE + "?lang=es#sandbox-recording", wait_until="networkidle")
     expect(page.locator(".scene-preview")).to_be_visible()
     expect(page.get_by_text("Ver plan", exact=True)).to_be_visible()
     assert not errors, errors
+
+    # Visitor language when no ?lang is given, and a demo is open without choosing.
+    for locale, heading in [("es-MX", "Empieza aquí"), ("en-GB", "Start here"), ("fr-FR", "Start here")]:
+        visitor = browser.new_page(locale=locale, viewport={"width": 1280, "height": 830})
+        visitor.route("**/api/**", api)
+        visitor.route("https://fonts.*/*", lambda route: route.abort())
+        visitor.goto(BASE, wait_until="networkidle")
+        expect(visitor.locator(".demo-routes h2")).to_have_text(heading)
+        expect(visitor.locator("#sandbox-luxor")).to_be_visible()
+        visitor.close()
+
+    # The approved script keeps its lines even if a translator or style collapses whitespace.
+    luxor, success = True, True
+    page.goto(BASE + "?lang=en", wait_until="networkidle")
+    block = page.locator("#sandbox-luxor .script-block")
+    expect(block.locator(".script-line")).to_have_count(11)
+    page.add_style_tag(content="pre, code, span { white-space: normal !important; }")
+    tops = block.locator(".script-line").evaluate_all("(lines) => new Set(lines.map((l) => l.getBoundingClientRect().top)).size")
+    assert tops == 11, tops
+    assert block.get_attribute("translate") == "no"
+
+    # More ready-to-run examples: each sends only its catalogue id.
+    page.get_by_role("button", name="Fibonacci and the golden ratio").click()
+    expect(block).to_contain_text("fibonacci.py")
+    page.get_by_text("Approve and run (1×)").click()
+    expect(page.get_by_text("Live output from Luxor")).to_be_visible()
+    assert posts[-1]["action"] == "fibonacci", posts[-1]
+    page.get_by_text("Try another example").click()
+    page.get_by_role("button", name="Hash a receipt").click()
+    expect(block).to_contain_text("hashlib")
     browser.close()
-    print("Demo OK: offline chat, replay SHA-256, ES/EN, iMessage, Luxor consent and quota, chat recovery")
+    print("Demo OK: offline chat, replay SHA-256, ES/EN, visitor language, iMessage, Luxor examples, consent and quota, chat recovery, script lines")

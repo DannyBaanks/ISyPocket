@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { Terminal } from "lucide-react";
-import recording from "../data/recorded-primes.json";
+import catalogue from "../data/luxor-examples.json";
+import ScriptBlock, { randomId } from "./ScriptBlock";
+
+const { examples } = catalogue;
 
 export default function LuxorPrimes({ english, availability, onAvailability }) {
   const available = availability === "ready";
@@ -8,7 +11,10 @@ export default function LuxorPrimes({ english, availability, onAvailability }) {
   const [running, setRunning] = useState(false);
   const [outcome, setOutcome] = useState(null);
   const [error, setError] = useState("");
+  const [exampleId, setExampleId] = useState(examples[0].id);
   const t = (es, en) => english ? en : es;
+  const lang = english ? "en" : "es";
+  const example = examples.find((item) => item.id === exampleId) ?? examples[0];
 
   useEffect(() => {
     const controller = new AbortController();
@@ -29,6 +35,13 @@ export default function LuxorPrimes({ english, availability, onAvailability }) {
     };
   }, [retry, onAvailability]);
 
+  function choose(id) {
+    if (running) return;
+    setExampleId(id);
+    setOutcome(null);
+    setError("");
+  }
+
   async function run() {
     setRunning(true);
     setError("");
@@ -37,7 +50,7 @@ export default function LuxorPrimes({ english, availability, onAvailability }) {
       const response = await fetch("/api/sandbox-luxor", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ id: crypto.randomUUID(), action: "first-20-primes", approve: true }),
+        body: JSON.stringify({ id: randomId(), action: example.id, approve: true }),
       });
       const data = await response.json();
       if (!response.ok) {
@@ -46,7 +59,7 @@ export default function LuxorPrimes({ english, availability, onAvailability }) {
         return;
       }
       if (!data?.receipt?.evidence || !data.stdout) throw new Error("invalid_result");
-      setOutcome(data);
+      setOutcome({ ...data, exampleId: example.id });
     } catch {
       onAvailability("offline");
       setError("unavailable");
@@ -57,18 +70,28 @@ export default function LuxorPrimes({ english, availability, onAvailability }) {
 
   return (
     <section className="recorded-run" id="sandbox-luxor">
-      <h2><Terminal size={20} aria-hidden="true" /> {t("Python en Luxor · Los primeros 20 primos", "Python on Luxor · The first 20 primes")}</h2>
+      <h2><Terminal size={20} aria-hidden="true" /> {t("Python en Luxor · Ejemplos listos para correr", "Python on Luxor · Ready-to-run examples")}</h2>
       <div className="recorded-content">
         {!available && !running && !error && <p role="status">{availability === "checking"
           ? t("Comprobando Luxor…", "Checking Luxor…")
-          : t("Luxor no está disponible. Puedes ver la grabación de este ejemplo.", "Luxor is unavailable. You can watch a recording of this example.")}</p>}
+          : t("Luxor no está disponible. Puedes leer los scripts y ver la grabación de los primos.",
+            "Luxor is unavailable. You can still read the scripts and watch the primes recording.")}</p>}
         {!available && availability !== "checking" && <button type="button" className="copy-btn"
           onClick={() => { setError(""); setRetry((n) => n + 1); }}>{t("Reintentar conexión", "Retry connection")}</button>}
         <p>{t(
-          "Revisa el script. Al aprobarlo, Luxor abre una máquina Linux temporal, ejecuta Python y la cierra.",
-          "Review the script. Once approved, Luxor starts a temporary Linux machine, runs Python and closes it.",
+          "Elige un ejemplo y revisa el script. Al aprobarlo, Luxor abre una máquina Linux temporal sin red, ejecuta Python y la cierra.",
+          "Pick an example and review the script. Once approved, Luxor starts a temporary Linux machine with no network, runs Python and closes it.",
         )}</p>
-        <pre className="trace-output"><code>{recording.script}</code></pre>
+        <fieldset className="example-picker">
+          <legend>{t("Ejemplos", "Examples")}</legend>
+          {examples.map((item) => (
+            <button key={item.id} type="button" aria-pressed={item.id === example.id}
+              disabled={running} onClick={() => choose(item.id)}>{item.title[lang]}</button>
+          ))}
+        </fieldset>
+        <p>{example.summary[lang]}</p>
+        <ScriptBlock code={example.script} file={example.file}
+          label={t("Esto es lo que apruebas", "This is what you approve")} />
         {available && !outcome && <button type="button" className="fire-btn" disabled={running} onClick={run}>
           {running ? t("Ejecutando en Luxor…", "Running on Luxor…") : t("Aprobar y ejecutar (1×)", "Approve and run (1×)")}
         </button>}
@@ -78,12 +101,15 @@ export default function LuxorPrimes({ english, availability, onAvailability }) {
         {outcome && (
           <div className="recorded-panel" role="status">
             <p>{t("Resultado real de Luxor", "Live output from Luxor")}</p>
-            <pre className="trace-output"><code>{outcome.stdout}</code></pre>
+            <pre className="trace-output notranslate" translate="no"><code>{outcome.stdout}</code></pre>
             <code>{outcome.receipt.code} · SHA-256 {outcome.receipt.sha256}</code>
             <a className="copy-btn" download={`${outcome.receipt.code}.json`}
               href={`data:application/json;charset=utf-8,${encodeURIComponent(outcome.receipt.evidence)}`}>
               {t("Descargar evidencia de Luxor", "Download Luxor evidence")}
             </a>
+            <button type="button" className="copy-btn" onClick={() => setOutcome(null)}>
+              {t("Probar otro ejemplo", "Try another example")}
+            </button>
           </div>
         )}
       </div>

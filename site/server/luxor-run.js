@@ -2,9 +2,11 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { LuxorSandbox, stdoutText } from "@luxorai/sandbox";
 
-const { script, file } = JSON.parse(readFileSync(
-  new URL("../src/data/recorded-primes.json", import.meta.url), "utf8",
+// Closed catalogue: the browser can only pick an id, never send code.
+const { examples } = JSON.parse(readFileSync(
+  new URL("../src/data/luxor-examples.json", import.meta.url), "utf8",
 ));
+export const LUXOR_EXAMPLES = new Map(examples.map((example) => [example.id, example]));
 
 const quotaKey = "isypocket:luxor:primes:v1:count";
 const reserveScript = `
@@ -50,13 +52,15 @@ export async function reserveLuxorRun(config, id, command = redisCommand) {
   return result;
 }
 
-export async function runLuxorPrimes(config, createClient = (key) => new LuxorSandbox({
-  authToken: key,
-  baseUrl: "https://api.luxor.ai",
-})) {
+const defaultClient = (key) => new LuxorSandbox({ authToken: key, baseUrl: "https://api.luxor.ai" });
+
+export async function runLuxorExample(config, action, createClient = defaultClient) {
+  const example = LUXOR_EXAMPLES.get(action);
+  if (!example) throw new Error("unknown_example");
+  const { script, file } = example;
   const client = createClient(config.key);
   const session = await client.create({
-    name: "isypocket-primes",
+    name: `isypocket-${example.id}`,
     cpuCores: 1,
     memoryMb: 1024,
     allowInbound: false,
@@ -81,12 +85,12 @@ export async function runLuxorPrimes(config, createClient = (key) => new LuxorSa
     await session.close();
   }
   const stdout = stdoutText(result).trim();
-  if (result.exitCode !== 0 || result.stdoutTruncated || !stdout.endsWith("\n639")) {
+  if (result.exitCode !== 0 || result.stdoutTruncated || stdout !== example.expected) {
     throw new Error("unexpected_luxor_result");
   }
   const evidence = JSON.stringify({
     provider: "Luxor Agent Cloud",
-    action: "first-20-primes",
+    action: example.id,
     file,
     sourceSha256: createHash("sha256").update(script).digest("hex"),
     sessionId: result.sessionId,
@@ -95,4 +99,8 @@ export async function runLuxorPrimes(config, createClient = (key) => new LuxorSa
   }, null, 2);
   const sha256 = createHash("sha256").update(evidence).digest("hex");
   return { stdout, receipt: { code: `PKT-${sha256.slice(0, 8).toUpperCase()}`, sha256, evidence } };
+}
+
+export function runLuxorPrimes(config, createClient = defaultClient) {
+  return runLuxorExample(config, "first-20-primes", createClient);
 }

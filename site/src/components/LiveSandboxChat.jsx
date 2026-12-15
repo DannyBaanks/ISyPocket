@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 
 import DemoStart from "./DemoStart";
+import ScriptBlock, { randomId } from "./ScriptBlock";
 
 const QUICK_PROMPTS = [
   {
@@ -49,7 +50,7 @@ function hostReady(status) {
 }
 
 function makeSessionId() {
-  return crypto.randomUUID().replaceAll("-", "");
+  return randomId().replaceAll("-", "");
 }
 
 async function readChatResponse(response, onProgress) {
@@ -218,7 +219,7 @@ export default function LiveSandboxChat({ english = false }) {
       }
 
       setApproval(data.approval ?? null);
-      const botId = crypto.randomUUID();
+      const botId = randomId();
       setMessages((prev) => [
         ...prev,
         {
@@ -266,7 +267,7 @@ export default function LiveSandboxChat({ english = false }) {
       setInput("");
       const history = messages.filter((entry) => entry.content).slice(-6)
         .map(({ role, content }) => ({ role, content }));
-      setMessages((prev) => [...prev, { id: crypto.randomUUID(), role: "user", content: prompt }]);
+      setMessages((prev) => [...prev, { id: randomId(), role: "user", content: prompt }]);
       await request({ message: prompt, history });
     } finally {
       pendingSend.current = false;
@@ -440,12 +441,12 @@ export default function LiveSandboxChat({ english = false }) {
                                     )}
                                   </div>
                                   {st.stdout && (
-                                    <pre className="trace-output">
+                                    <pre className="trace-output notranslate" translate="no">
                                       <code>{st.stdout}</code>
                                     </pre>
                                   )}
                                   {st.stderr && (
-                                    <pre className="trace-output stderr">
+                                    <pre className="trace-output stderr notranslate" translate="no">
                                       <code>{st.stderr}</code>
                                     </pre>
                                   )}
@@ -477,8 +478,9 @@ export default function LiveSandboxChat({ english = false }) {
                     <strong>{approval.action.tool === "write" ? t("Escribir archivo", "Write file") : t("Ejecutar comando", "Run command")}</strong>
                     <span>{secondsLeft ? t(`Vence en ${secondsLeft} s`, `Expires in ${secondsLeft}s`) : t("Permiso vencido", "Approval expired")}</span>
                   </div>
-                  {approval.action.path && <code>/workspace/{approval.action.path}</code>}
-                  <pre className="trace-output"><code>{approval.action.content ?? approval.action.cmd}</code></pre>
+                  <ScriptBlock code={approval.action.content ?? approval.action.cmd}
+                    file={approval.action.path ? `/workspace/${approval.action.path}` : t("comando", "command")}
+                    label={t("Esto es lo que apruebas", "This is what you approve")} />
                   <div className="sandbox-approval-actions">
                     <button type="button" className="fire-btn" disabled={!isOnline || !secondsLeft || sending || preflight || opening}
                       onClick={() => request({ operation: "decision", approvalId: approval.id, decision: "approve" })}>{t("Aprobar (1×)", "Approve (1×)")}</button>
@@ -569,7 +571,7 @@ export default function LiveSandboxChat({ english = false }) {
                 {file && (
                   <div className="workspace-preview">
                     <strong>{file.path}</strong>
-                    <pre className="trace-output"><code>{file.content || t("(Archivo vacío)", "(Empty file)")}</code></pre>
+                    <pre className="trace-output notranslate" translate="no"><code>{file.content || t("(Archivo vacío)", "(Empty file)")}</code></pre>
                     {file.truncated
                       ? <p className="sidebar-empty">{t("Vista parcial. La descarga está disponible para archivos de hasta 32 KB.", "Partial preview. Download is available for files up to 32 KB.")}</p>
                       : <DownloadText text={file.content} name={file.path.split("/").at(-1)}>{t("Descargar texto", "Download text")}</DownloadText>}

@@ -1828,7 +1828,7 @@ input:focus-visible {
 }
 
 /* The demo picker remains usable even if neither live service responds. */
-.demo-start { scroll-margin-top: 70px; padding-block: clamp(28px, 5vw, 80px); }
+.demo-start { scroll-margin-top: 70px; padding-block: clamp(20px, 3.5vw, 52px); }
 .demo-intro {
   display: grid;
   grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
@@ -1944,3 +1944,67 @@ input:focus-visible {
 
 .english-flow { display: grid; gap: 12px; padding-inline-start: 24px; }
 .english-flow p { margin: 0; color: var(--ink-secondary); }
+
+/* Approved code keeps every line break and indent, even under page translators. */
+.script-block { margin: 0; min-width: 0; }
+.script-block figcaption {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 10px;
+  border-radius: 8px 8px 0 0;
+  background: #121614;
+  color: #9fb0a6;
+  font-size: .74rem;
+}
+.script-block figcaption + pre { margin-top: 0; border-top-left-radius: 0; border-top-right-radius: 0; }
+.script-block pre, .script-block code { white-space: pre; tab-size: 4; }
+.script-block code { display: block; counter-reset: script-line; min-width: max-content; }
+.script-line { display: block; white-space: pre; counter-increment: script-line; }
+.script-line::before {
+  content: counter(script-line);
+  display: inline-block;
+  width: 2.2ch;
+  margin-right: 1.4ch;
+  color: #5f6c65;
+  text-align: right;
+  user-select: none;
+}
+.sandbox-approval .script-block pre { max-height: 16rem; }
+
+/* Examples that run on Luxor. */
+.example-picker { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; border: 0; }
+.example-picker legend { width: 100%; margin-bottom: 6px; color: var(--ink-secondary); font-size: .9rem; }
+.example-picker button {
+  min-height: 40px;
+  padding: 6px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 99px;
+  background: transparent;
+  color: var(--ink);
+  font-size: .9rem;
+}
+.example-picker button[aria-pressed="true"] { border-color: var(--jade-border); background: var(--jade-soft); color: var(--jade); font-weight: 600; }
+
+/* A paused live chat should be obvious on its card. */
+.demo-state[data-state="paused"] {
+  padding: 2px 10px;
+  border-radius: 99px;
+  background: var(--coral-soft);
+  color: var(--coral);
+}
+.chat-paused {
+  border: 1px solid var(--coral);
+  border-radius: 12px;
+  background: var(--coral-soft);
+  color: var(--ink);
+  font-weight: 600;
+}
+.embed-note {
+  padding: 8px 20px;
+  background: var(--jade-soft);
+  color: var(--ink);
+  font-size: .9rem;
+  text-align: center;
+}
+.embed-note a { color: var(--jade); font-weight: 600; }

@@ -1,0 +1,60 @@
+{
+  "examples": [
+    {
+      "id": "first-20-primes",
+      "file": "primos.py",
+      "title": {
+        "es": "Primeros 20 primos",
+        "en": "First 20 primes"
+      },
+      "summary": {
+        "es": "Lista los 20 primeros números primos y su suma.",
+        "en": "Lists the first 20 prime numbers and their sum."
+      },
+      "script": "from math import isqrt\n\nprimes = []\ncandidate = 2\nwhile len(primes) < 20:\n    if all(candidate % d for d in range(2, isqrt(candidate) + 1)):\n        primes.append(candidate)\n    candidate += 1\n\nprint(*primes, sep=\", \")\nprint(sum(primes))\n",
+      "expected": "2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71\n639"
+    },
+    {
+      "id": "fibonacci",
+      "file": "fibonacci.py",
+      "title": {
+        "es": "Fibonacci y razón áurea",
+        "en": "Fibonacci and the golden ratio"
+      },
+      "summary": {
+        "es": "Calcula 15 términos de Fibonacci y se acerca a la razón áurea.",
+        "en": "Computes 15 Fibonacci terms and approximates the golden ratio."
+      },
+      "script": "a, b = 0, 1\nterms = []\nfor _ in range(15):\n    terms.append(a)\n    a, b = b, a + b\n\nprint(*terms, sep=\", \")\nprint(f\"{terms[-1] / terms[-2]:.6f}\")\n",
+      "expected": "0, 1, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377\n1.618026"
+    },
+    {
+      "id": "word-count",
+      "file": "palabras.py",
+      "title": {
+        "es": "Contar palabras",
+        "en": "Count words"
+      },
+      "summary": {
+        "es": "Cuenta las palabras de un texto fijo y muestra las más repetidas.",
+        "en": "Counts the words in a fixed text and shows the most common ones."
+      },
+      "script": "from collections import Counter\n\ntext = \"\"\"review the plan\napprove once\nkeep the receipt and approve once more\"\"\"\n\nwords = text.split()\nprint(len(words), \"words\")\nranked = sorted(Counter(words).items(), key=lambda item: (-item[1], item[0]))\nfor word, count in ranked[:3]:\n    print(f\"{word}: {count}\")\n",
+      "expected": "12 words\napprove: 2\nonce: 2\nthe: 2"
+    },
+    {
+      "id": "receipt-hash",
+      "file": "recibo.py",
+      "title": {
+        "es": "Firmar un recibo",
+        "en": "Hash a receipt"
+      },
+      "summary": {
+        "es": "Arma un recibo JSON y calcula su SHA-256, como hace ISyPocket.",
+        "en": "Builds a JSON receipt and computes its SHA-256, like ISyPocket does."
+      },
+      "script": "import hashlib\nimport json\n\nreceipt = {\"task\": \"note\", \"title\": \"Demo\", \"approvals\": 1}\npayload = json.dumps(receipt, sort_keys=True, separators=(\",\", \":\"))\n\nprint(payload)\nprint(hashlib.sha256(payload.encode()).hexdigest())\n",
+      "expected": "{\"approvals\":1,\"task\":\"note\",\"title\":\"Demo\"}\n4374e91eff88d88771d3a14fdc4fb5d47ab739b2f80bb58d21c6d6711da520e5"
+    }
+  ]
+}

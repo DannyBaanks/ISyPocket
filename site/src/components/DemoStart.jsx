@@ -67,15 +67,22 @@ export default function DemoStart({ english, chatReady, checking, children }) {
     panel.current.scrollIntoView({ block: "start" });
   }, [active]);
 
+  // With no choice yet, show a demo right under the options without scrolling:
+  // the live Luxor run, or the recording when Luxor is unavailable.
+  const shown = active || (luxor === "offline" ? "sandbox-recording" : "sandbox-luxor");
+  const chatState = checking ? "checking" : chatReady ? "live" : "paused";
+
   const live = t("En vivo", "Live");
   const wait = t("Comprobando", "Checking");
   const routes = [
     [Terminal, t("Ejecutar Python en Luxor", "Run Python on Luxor"),
-      t("Revisa el código y aprueba el cálculo de los 20 primeros primos.", "Review the code and approve a run to find the first 20 primes."),
+      t("Elige uno de 4 ejemplos, revisa el código y aprueba una ejecución.", "Pick one of 4 examples, review the code and approve one run."),
       luxor === "ready" ? live : luxor === "checking" ? wait : t("Sin cupo o conexión", "Unavailable")],
     [MessageCircle, t("Chatear con el agente", "Chat with the agent"),
-      t("Escribe tu propia solicitud en el chat de Bubblewrap.", "Write your own request in the Bubblewrap chat."),
-      checking ? wait : chatReady ? live : t("En pausa", "Paused")],
+      chatState === "paused"
+        ? t("El chat en vivo está en pausa. Mientras tanto, prueba Luxor o la grabación.", "Live chat is paused for now. Try Luxor or the replay meanwhile.")
+        : t("Escribe tu propia solicitud en el chat de Bubblewrap.", "Write your own request in the Bubblewrap chat."),
+      chatState === "checking" ? wait : chatState === "live" ? live : t("Chat en pausa", "Chat paused")],
     [PlayCircle, t("Ver una ejecución grabada", "Watch a recorded run"),
       t("Recorre el plan, los permisos y el recibo sin ejecutar código.", "See the plan, approvals and receipt without running code."),
       t("Grabación", "Replay")],
@@ -96,10 +103,11 @@ export default function DemoStart({ english, chatReady, checking, children }) {
           <nav className="demo-routes" aria-label={t("Elegir una prueba", "Choose a demo")}>
             <h2>{t("Empieza aquí", "Start here")}</h2>
             {routes.map(([Icon, title, description, state], i) => (
-              <a key={paths[i]} href={`#${paths[i]}`} aria-current={active === paths[i] ? "location" : undefined}>
+              <a key={paths[i]} href={`#${paths[i]}`} aria-current={shown === paths[i] ? "location" : undefined}>
                 <Icon size={21} aria-hidden="true" />
                 <span className="demo-label"><strong>{title}</strong>
-                  <span className="demo-state" data-live={state === live}>{state}</span>
+                  <span className="demo-state" data-live={state === live}
+                    data-state={paths[i] === "sandbox-chat" && chatState === "paused" ? "paused" : undefined}>{state}</span>
                   <span className="demo-description">{description}</span>
                 </span>
                 <ArrowDown size={17} aria-hidden="true" />
@@ -107,19 +115,19 @@ export default function DemoStart({ english, chatReady, checking, children }) {
             ))}
           </nav>
         </div>
-        <div ref={panel} className="demo-panel" tabIndex={-1} hidden={!active}>
+        <div ref={panel} className="demo-panel" tabIndex={-1}>
           <div className="demo-tools">
-            <a href="#sandbox-vivo"><ArrowUp size={15} />{t("Volver a las opciones", "Back to options")}</a>
-            {active !== "sandbox-luxor" && luxor === "ready" &&
+            {active && <a href="#sandbox-vivo"><ArrowUp size={15} />{t("Volver a las opciones", "Back to options")}</a>}
+            {shown !== "sandbox-luxor" && luxor === "ready" &&
               <a href="#sandbox-luxor"><Terminal size={16} />{t("Probar Luxor en vivo", "Try Luxor live")}</a>}
-            {active !== "sandbox-recording" && <a href="#sandbox-recording"><PlayCircle size={16} />{t("Ver grabación", "Watch replay")}</a>}
+            {shown !== "sandbox-recording" && <a href="#sandbox-recording"><PlayCircle size={16} />{t("Ver grabación", "Watch replay")}</a>}
           </div>
-          <div hidden={active !== "sandbox-luxor"}>
+          <div hidden={shown !== "sandbox-luxor"}>
             <LuxorPrimes english={english} availability={luxor} onAvailability={setLuxor} />
           </div>
-          <div hidden={active !== "sandbox-chat"} id="sandbox-chat">{children}</div>
-          <div hidden={active !== "sandbox-recording"}><RecordedSandboxRun english={english} /></div>
-          <div hidden={active !== "imessage"} id="imessage"><MessagesGuide english={english} /></div>
+          <div hidden={shown !== "sandbox-chat"} id="sandbox-chat">{children}</div>
+          <div hidden={shown !== "sandbox-recording"}><RecordedSandboxRun english={english} /></div>
+          <div hidden={shown !== "imessage"} id="imessage"><MessagesGuide english={english} /></div>
         </div>
       </div>
     </section>

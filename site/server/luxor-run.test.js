@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import test from "node:test";
-import { luxorAvailability, luxorConfig, reserveLuxorRun, runLuxorPrimes } from "./luxor-run.js";
+import { LUXOR_EXAMPLES, luxorAvailability, luxorConfig, reserveLuxorRun, runLuxorExample, runLuxorPrimes } from "./luxor-run.js";
 
 const env = {
   POCKET_LUXOR_ENABLED: "1",
@@ -77,4 +77,40 @@ test("a reservation checks the approval and global limit in one Redis command", 
   assert.equal(await reserveLuxorRun(config, id, command), -1);
   assert.equal(await luxorAvailability(config, async () => "25"), false);
   await assert.rejects(reserveLuxorRun(config, id, async () => undefined), /quota_store_unavailable/);
+});
+
+function fakeClient(stdout, seen = {}) {
+  return () => ({
+    async create(options) {
+      seen.name = options.name;
+      return {
+        async waitReady() {},
+        async writeFile(file, script) { seen.file = file; seen.script = script; },
+        async exec(command, options) {
+          seen.args = options.args;
+          return { exitCode: 0, sessionId: "luxor-fixture", stdout: Buffer.from(stdout) };
+        },
+        async close() { seen.closed = true; },
+      };
+    },
+  });
+}
+
+test("every catalogue example runs its own fixed script and checks its exact output", async () => {
+  assert.ok(LUXOR_EXAMPLES.size >= 4);
+  for (const example of LUXOR_EXAMPLES.values()) {
+    const seen = {};
+    const run = await runLuxorExample(config, example.id, fakeClient(example.expected, seen));
+    assert.equal(seen.file, example.file);
+    assert.equal(seen.script, example.script);
+    assert.deepEqual(seen.args, ["-I", example.file]);
+    assert.equal(seen.closed, true);
+    assert.equal(JSON.parse(run.receipt.evidence).action, example.id);
+    assert.ok(example.script.split("\n").length > 4, `${example.id} keeps its line breaks`);
+  }
+});
+
+test("unknown examples and unexpected output are refused", async () => {
+  await assert.rejects(runLuxorExample(config, "rm -rf /", fakeClient("")), /unknown_example/);
+  await assert.rejects(runLuxorExample(config, "fibonacci", fakeClient("0, 1\n2")), /unexpected_luxor_result/);
 });

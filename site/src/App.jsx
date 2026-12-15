@@ -65,8 +65,14 @@ function CopyButton({ text, label = "Copiar" }) {
 export default function App() {
   const [english, setEnglish] = useState(() => {
     const query = new URLSearchParams(window.location.search).get("lang");
-    return query === "en";
+    if (query === "en" || query === "es") return query === "en";
+    // No explicit choice: follow the visitor's browser. Spanish stays Spanish, everyone else gets English.
+    const preferred = navigator.languages?.[0] ?? navigator.language ?? "en";
+    return !/^es\b/i.test(preferred);
   });
+  const embedded = useMemo(() => {
+    try { return window.self !== window.top; } catch { return true; }
+  }, []);
 
   useEffect(() => {
     document.documentElement.lang = english ? "en" : "es";
@@ -190,6 +196,15 @@ export default function App() {
           </div>
         </div>
       </header>
+
+      {embedded && (
+        <p className="embed-note">
+          {english ? "Some previews limit this demo. " : "Algunas vistas previas limitan esta demo. "}
+          <a href={window.location.href} target="_blank" rel="noopener">
+            {english ? "Open ISyPocket in a new tab" : "Abrir ISyPocket en una pestaña nueva"}
+          </a>
+        </p>
+      )}
 
       <main id="inicio">
         <LiveSandboxChat english={english} />

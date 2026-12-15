@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="es" data-theme="dark">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -18,7 +18,15 @@
     <title>ISyPocket — Documentación interactiva</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <!-- Shown until the app starts. Keeps embeds that block scripts from looking blank. -->
+      <main style="max-width:640px;margin:12vh auto;border-radius:16px;padding:24px 20px;font-family:system-ui,sans-serif;color:#f7f3ea;background:#121413;line-height:1.5">
+        <h1 style="font-size:1.8rem;margin:0 0 8px">ISyPocket</h1>
+        <p style="margin:0 0 6px">Your personal agent, one text away. Review the plan and approve once.</p>
+        <p style="margin:0 0 18px;color:#b9c2bc" lang="es">Tu agente personal, a un mensaje de distancia. Revisa el plan y aprueba una sola vez.</p>
+        <p style="margin:0"><a href="/" target="_blank" rel="noopener" style="color:#4cc79a;font-weight:600">Open the live demo in a new tab · Abrir la demo en una pestaña nueva</a></p>
+      </main>
+    </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

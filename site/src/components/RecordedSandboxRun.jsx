@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ChevronRight, Play, RotateCcw } from "lucide-react";
 import recording from "../data/recorded-primes.json";
+import ScriptBlock from "./ScriptBlock";
 
 export default function RecordedSandboxRun({ english }) {
   const [step, setStep] = useState(0);
@@ -41,12 +42,12 @@ export default function RecordedSandboxRun({ english }) {
         </ol>
         <div className="recorded-panel" aria-live="polite">
           {step === 0 && <p>{copy.request}</p>}
-          {step === 1 && <><p>{copy.plan}</p><pre className="trace-output"><code>{recording.script}</code></pre></>}
+          {step === 1 && <><p>{copy.plan}</p><ScriptBlock code={recording.script} file={recording.file} /></>}
           {step === 2 && <><p>{copy.approvals}</p><code>{recording.command}</code></>}
           {step === 3 && (
             <>
               <p>{copy.result}</p>
-              <pre className="trace-output"><code>{recording.stdout}</code></pre>
+              <pre className="trace-output notranslate" translate="no"><code>{recording.stdout}</code></pre>
               <code>{recording.receipt.code} · SHA-256 {recording.receipt.sha256}</code>
               <a className="copy-btn" href={evidenceUrl} download={`${recording.receipt.code}.json`}>{copy.evidence}</a>
             </>
