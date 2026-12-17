@@ -2,8 +2,9 @@ import { useState } from "react";
 import { ChevronRight, Play, RotateCcw } from "lucide-react";
 import recording from "../data/recorded-primes.json";
 import ScriptBlock from "./ScriptBlock";
+import TechDetails from "./TechDetails";
 
-export default function RecordedSandboxRun({ english }) {
+export default function RecordedSandboxRun({ english, simple = false }) {
   const [step, setStep] = useState(0);
   const copy = english ? {
     title: "Recorded run · The first 20 primes",
@@ -16,6 +17,7 @@ export default function RecordedSandboxRun({ english }) {
     next: ["Show plan", "Show approvals", "Show recorded result"],
     restart: "Replay from the start",
     evidence: "Download recorded evidence",
+    receiptLabel: "See the receipt",
   } : {
     title: "Ejecución grabada · Los primeros 20 primos",
     description: "Mira una ejecución real en Bubblewrap con un plan preparado. Al reproducirla no se ejecuta código nuevo.",
@@ -27,6 +29,7 @@ export default function RecordedSandboxRun({ english }) {
     next: ["Ver plan", "Ver aprobaciones", "Ver resultado grabado"],
     restart: "Volver al inicio de la grabación",
     evidence: "Descargar evidencia grabada",
+    receiptLabel: "Ver el comprobante",
   };
   const evidenceUrl = `data:application/json;charset=utf-8,${encodeURIComponent(recording.receipt.evidence)}`;
 
@@ -34,7 +37,10 @@ export default function RecordedSandboxRun({ english }) {
     <section className="recorded-run" id="sandbox-recording">
       <h2><Play size={17} aria-hidden="true" /> {copy.title}</h2>
       <div className="recorded-content">
-        <p>{copy.description}</p>
+        <p>{simple ? (english
+          ? "A run that already happened, step by step: the request, the plan, the OK and the result. Nothing runs again."
+          : "Una prueba que ya se hizo, paso a paso: lo que se pidió, el plan, el permiso y el resultado. No se ejecuta nada de nuevo.")
+          : copy.description}</p>
         <ol className="recorded-stages">
           {copy.stages.map((stage, index) => (
             <li key={stage} aria-current={step === index ? "step" : undefined}>{stage}</li>
@@ -43,13 +49,16 @@ export default function RecordedSandboxRun({ english }) {
         <div className="recorded-panel" aria-live="polite">
           {step === 0 && <p>{copy.request}</p>}
           {step === 1 && <><p>{copy.plan}</p><ScriptBlock code={recording.script} file={recording.file} /></>}
-          {step === 2 && <><p>{copy.approvals}</p><code>{recording.command}</code></>}
+          {step === 2 && <><p>{copy.approvals}</p>
+            <TechDetails simple={simple} english={english}><code>{recording.command}</code></TechDetails></>}
           {step === 3 && (
             <>
               <p>{copy.result}</p>
               <pre className="trace-output notranslate" translate="no"><code>{recording.stdout}</code></pre>
-              <code>{recording.receipt.code} · SHA-256 {recording.receipt.sha256}</code>
-              <a className="copy-btn" href={evidenceUrl} download={`${recording.receipt.code}.json`}>{copy.evidence}</a>
+              <TechDetails simple={simple} english={english} label={copy.receiptLabel}>
+                <code>{recording.receipt.code} · SHA-256 {recording.receipt.sha256}</code>
+                <a className="copy-btn" href={evidenceUrl} download={`${recording.receipt.code}.json`}>{copy.evidence}</a>
+              </TechDetails>
             </>
           )}
         </div>

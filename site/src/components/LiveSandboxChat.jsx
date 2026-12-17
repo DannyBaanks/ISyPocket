@@ -14,8 +14,12 @@ import {
   Terminal,
 } from "lucide-react";
 
+import { STARTER_TEMPLATES, templatePrompt } from "../data/starterTemplates";
+import { isHtmlFile } from "../lib/viewMode";
+import AppPreview from "./AppPreview";
 import DemoStart from "./DemoStart";
 import ScriptBlock, { randomId } from "./ScriptBlock";
+import TechDetails from "./TechDetails";
 
 const QUICK_PROMPTS = [
   {
@@ -89,8 +93,9 @@ const TOOL_PROGRESS = {
   ls: ["Buscando archivos…", "Archivos encontrados"],
 };
 
-export default function LiveSandboxChat({ english = false }) {
+export default function LiveSandboxChat({ english = false, simple = false }) {
   const t = (es, en) => english ? en : es;
+  const lang = english ? "en" : "es";
   const [sessionId, setSessionId] = useState(() => {
     try {
       const saved = sessionStorage.getItem("isypocket_pub_session");
@@ -119,6 +124,7 @@ export default function LiveSandboxChat({ english = false }) {
   const [errorMsg, setErrorMsg] = useState("");
   const [openTrace, setOpenTrace] = useState({});
   const threadRef = useRef(null);
+  const autoOpened = useRef(new Set());
 
   const healthRequest = useRef(null);
   const pendingSend = useRef(false);
@@ -233,7 +239,7 @@ export default function LiveSandboxChat({ english = false }) {
           receipt: data.receipt,
         },
       ]);
-      if (Array.isArray(data.trace) && data.trace.length > 0) {
+      if (!simple && Array.isArray(data.trace) && data.trace.length > 0) {
         setOpenTrace((prev) => ({ ...prev, [botId]: true }));
       }
       if (Array.isArray(data.files)) {
@@ -256,7 +262,9 @@ export default function LiveSandboxChat({ english = false }) {
     }
   };
 
-  const sendMessage = async (textOverride) => {
+  // `display` is the short request shown in the thread when a template adds its
+  // shared rules to the message; the agent always receives the full text.
+  const sendMessage = async (textOverride, display) => {
     const prompt = String(textOverride ?? input).trim();
     if (!prompt || blocked || pendingSend.current) return;
     pendingSend.current = true;
@@ -267,7 +275,7 @@ export default function LiveSandboxChat({ english = false }) {
       setInput("");
       const history = messages.filter((entry) => entry.content).slice(-6)
         .map(({ role, content }) => ({ role, content }));
-      setMessages((prev) => [...prev, { id: randomId(), role: "user", content: prompt }]);
+      setMessages((prev) => [...prev, { id: randomId(), role: "user", content: prompt, display }]);
       await request({ message: prompt, history });
     } finally {
       pendingSend.current = false;
@@ -297,6 +305,20 @@ export default function LiveSandboxChat({ english = false }) {
     }
   };
 
+  // In simple mode, open a page the agent just made so the visitor sees it as an app.
+  useEffect(() => {
+    if (!simple || file || opening || sending) return;
+    const page = [...files].reverse().find((f) => f.type === "file" && isHtmlFile(f.name) && !autoOpened.current.has(`${sessionId}:${f.name}:${f.size}`));
+    if (!page) return;
+    autoOpened.current.add(`${sessionId}:${page.name}:${page.size}`);
+    void openFile(page.name);
+  }, [simple, files, file, opening, sending, sessionId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const askAgent = (prompt, display) => {
+    window.location.hash = "sandbox-chat";
+    void sendMessage(prompt, display);
+  };
+
   const budget = status?.budget;
   const isOnline = hostReady(status) && !statusError;
   const secondsLeft = approval ? Math.max(0, Math.ceil((approval.expiresAt - now) / 1000)) : 0;
@@ -305,11 +327,14 @@ export default function LiveSandboxChat({ english = false }) {
 
 
   return (
-    <DemoStart english={english} checking={checking} chatReady={isOnline && !budget?.exhausted}>
+    <DemoStart english={english} simple={simple} checking={checking} chatReady={isOnline && !budget?.exhausted} onAskAgent={askAgent}>
         <div className="section-header">
-          <h2>{t("Prueba el agente en Bubblewrap", "Try the agent in Bubblewrap")}</h2>
+          <h2>{simple ? t("Pídele algo al agente", "Ask the agent for something")
+            : t("Prueba el agente en Bubblewrap", "Try the agent in Bubblewrap")}</h2>
           <p>
-            {t("Pide al agente que cree y ejecute un script. Revisa cada escritura o ejecución en /workspace antes de aprobarla.",
+            {simple ? t("Escribe lo que quieres o elige una plantilla. Antes de crear o abrir algo, el agente te pide permiso, y solo vale para esa vez.",
+              "Write what you want or pick a template. Before it creates or runs anything, the agent asks for your OK, and that OK only counts once.")
+              : t("Pide al agente que cree y ejecute un script. Revisa cada escritura o ejecución en /workspace antes de aprobarla.",
               "Ask the agent to create and run a script. Review each write or run in /workspace before approving it.")}
           </p>
         </div>
@@ -328,18 +353,18 @@ export default function LiveSandboxChat({ english = false }) {
                 <span className={availability === "online" ? "pulse-dot" : "offline-dot"} />
                 <span>
                   {availability === "online"
-                    ? `${t("En vivo", "Live")} · ${status.provider?.name ?? "LLM"} (${status.provider?.model ?? "—"})`
+                    ? simple ? t("En vivo", "Live") : `${t("En vivo", "Live")} · ${status.provider?.name ?? "LLM"} (${status.provider?.model ?? "—"})`
                     : checking ? t("Comprobando conexión…", "Checking connection…")
                     : t("Chat en pausa", "Chat paused")}
                 </span>
               </span>
-              <span className="sandbox-sec-pill mono">
+              {!simple && <span className="sandbox-sec-pill mono">
                 <Lock size={13} />
                 <span>{t("bwrap --unshare-all · sin red · --clearenv", "bwrap --unshare-all · no network · --clearenv")}</span>
-              </span>
+              </span>}
             </div>
 
-            {budget && <div className="budget-meter">
+            {budget && !simple && <div className="budget-meter">
               <div className="budget-meter-labels">
                 <span>{t("Presupuesto público compartido", "Shared public budget")}</span>
                 <span className="mono">
@@ -360,13 +385,15 @@ export default function LiveSandboxChat({ english = false }) {
             {/* Chat Column */}
             <div className="sandbox-chat-col">
               <div className="sandbox-quick-prompts">
-                {(english ? ENGLISH_PROMPTS : QUICK_PROMPTS).map((qp) => (
+                {(simple
+                  ? STARTER_TEMPLATES.map((item) => ({ label: item.title[lang], text: templatePrompt(item, lang), display: item.ask[lang] }))
+                  : english ? ENGLISH_PROMPTS : QUICK_PROMPTS).map((qp) => (
                   <button
                     key={qp.label}
                     type="button"
                     className="quick-prompt-btn"
                     disabled={blocked}
-                    onClick={() => sendMessage(qp.text)}
+                    onClick={() => sendMessage(qp.text, qp.display)}
                   >
                     {qp.label}
                   </button>
@@ -376,7 +403,8 @@ export default function LiveSandboxChat({ english = false }) {
               <div className="sandbox-thread" ref={threadRef} aria-live="polite">
                 {messages.length === 0 && (
                   <p className="sidebar-empty">
-                    {isOnline ? t("Elige un ejemplo o escribe tu solicitud.", "Choose an example or write your request.")
+                    {isOnline ? simple ? t("Elige una plantilla o escribe lo que quieres.", "Pick a template or write what you want.")
+                      : t("Elige un ejemplo o escribe tu solicitud.", "Choose an example or write your request.")
                       : checking ? t("Estamos comprobando si el chat está disponible.", "Checking whether the live chat is available.")
                         : t("El chat en vivo está pausado. Puedes recorrer la ejecución grabada arriba.",
                             "Live chat is paused. You can walk through the recorded run above.")}
@@ -399,14 +427,17 @@ export default function LiveSandboxChat({ english = false }) {
                         <div className="chat-text">{english && msg.blockedByGuard ? "The guard blocked this request before it reached the model."
                           : english && msg.awaitingApproval ? "Review and approve the next action below."
                           : english && msg.decision === "reject" ? "Approval denied."
-                          : msg.content ?? t("Completado en /workspace.", "Finished in /workspace.")}</div>
+                          : msg.display ?? msg.content ?? t("Completado en /workspace.", "Finished in /workspace.")}</div>
                       </div>
 
                       {msg.receipt && (
                         <div className="sandbox-receipt">
-                          <strong>{t("Recibo", "Receipt")} {msg.receipt.code}</strong>
-                          <code>SHA-256 {msg.receipt.sha256}</code>
-                          <DownloadText text={msg.receipt.evidence} name={`${msg.receipt.code}.json`}>{t("Descargar evidencia", "Download evidence")}</DownloadText>
+                          {simple && <span>{t("Listo. Guardamos un comprobante de lo que se hizo.", "Done. We kept a receipt of what happened.")}</span>}
+                          <TechDetails simple={simple} english={english} label={t("Ver el comprobante", "See the receipt")}>
+                            <strong>{t("Recibo", "Receipt")} {msg.receipt.code}</strong>
+                            <code>SHA-256 {msg.receipt.sha256}</code>
+                            <DownloadText text={msg.receipt.evidence} name={`${msg.receipt.code}.json`}>{t("Descargar evidencia", "Download evidence")}</DownloadText>
+                          </TechDetails>
                         </div>
                       )}
 
@@ -421,7 +452,7 @@ export default function LiveSandboxChat({ english = false }) {
                           >
                             <Terminal size={13} />
                             <span>
-                              {t("Traza de ejecución", "Execution trace")} ({msg.trace.length}{" "}
+                              {simple ? t("Ver detalles", "See details") : t("Traza de ejecución", "Execution trace")} ({msg.trace.length}{" "}
                               {msg.trace.length === 1 ? t("paso", "step") : t("pasos", "steps")})
                             </span>
                             {traceExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
@@ -478,6 +509,11 @@ export default function LiveSandboxChat({ english = false }) {
                     <strong>{approval.action.tool === "write" ? t("Escribir archivo", "Write file") : t("Ejecutar comando", "Run command")}</strong>
                     <span>{secondsLeft ? t(`Vence en ${secondsLeft} s`, `Expires in ${secondsLeft}s`) : t("Permiso vencido", "Approval expired")}</span>
                   </div>
+                  {simple && <p className="approval-plain">{approval.action.tool === "write"
+                    ? t(`El agente quiere crear el archivo ${approval.action.path}. Abajo ves todo lo que va a escribir. ¿Le das permiso? Solo vale para esta vez.`,
+                      `The agent wants to create the file ${approval.action.path}. Below is everything it will write. Do you give your OK? It only counts this once.`)
+                    : t("El agente quiere ejecutar el comando de abajo en su espacio aislado. ¿Le das permiso? Solo vale para esta vez.",
+                      "The agent wants to run the command below in its isolated space. Do you give your OK? It only counts this once.")}</p>}
                   <ScriptBlock code={approval.action.content ?? approval.action.cmd}
                     file={approval.action.path ? `/workspace/${approval.action.path}` : t("comando", "command")}
                     label={t("Esto es lo que apruebas", "This is what you approve")} />
@@ -534,7 +570,7 @@ export default function LiveSandboxChat({ english = false }) {
                 <div className="sidebar-card-head">
                   <span className="sidebar-title">
                     <FolderOpen size={15} />
-                    <span>/workspace</span>
+                    <span>{simple ? t("Tus archivos", "Your files") : "/workspace"}</span>
                   </span>
                   <button
                     type="button"
@@ -571,7 +607,12 @@ export default function LiveSandboxChat({ english = false }) {
                 {file && (
                   <div className="workspace-preview">
                     <strong>{file.path}</strong>
-                    <pre className="trace-output notranslate" translate="no"><code>{file.content || t("(Archivo vacío)", "(Empty file)")}</code></pre>
+                    {isHtmlFile(file.path) && !file.truncated && <AppPreview html={file.content}
+                      title={t(`Vista de ${file.path}`, `Preview of ${file.path}`)}
+                      caption={t("Así se ve tu página. Corre aislada y sin internet.", "This is your page. It runs isolated, with no internet.")} />}
+                    <TechDetails simple={simple && isHtmlFile(file.path)} english={english} label={t("Ver el código", "See the code")}>
+                      <pre className="trace-output notranslate" translate="no"><code>{file.content || t("(Archivo vacío)", "(Empty file)")}</code></pre>
+                    </TechDetails>
                     {file.truncated
                       ? <p className="sidebar-empty">{t("Vista parcial. La descarga está disponible para archivos de hasta 32 KB.", "Partial preview. Download is available for files up to 32 KB.")}</p>
                       : <DownloadText text={file.content} name={file.path.split("/").at(-1)}>{t("Descargar texto", "Download text")}</DownloadText>}
@@ -579,7 +620,7 @@ export default function LiveSandboxChat({ english = false }) {
                 )}
               </div>
 
-              <div className="sidebar-card">
+              {!simple && <div className="sidebar-card">
                 <div className="sidebar-card-head">
                   <span className="sidebar-title">
                     <Shield size={15} />
@@ -608,7 +649,7 @@ export default function LiveSandboxChat({ english = false }) {
                     <span>{t("Registro de consumo y límite de solicitudes por IP", "Usage tracking and per-IP rate limit")}</span>
                   </li>
                 </ul>
-              </div>
+              </div>}
             </aside>
           </div>}
         </div>

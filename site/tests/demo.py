@@ -1,10 +1,11 @@
-"""Run with Python Playwright against a local Vite server. All API traffic is simulated."""
+"""Run with Python Playwright against a local Vite server. All API traffic is simulated.
+This file covers technical mode; tests/simple.py covers the simple start screen."""
 import hashlib
 import os
 import re
 from playwright.sync_api import expect, sync_playwright
 
-BASE = "http://127.0.0.1:5198/"
+BASE = os.getenv("BASE_URL", "http://127.0.0.1:5198/")
 ready = {"ok": True, "enabled": True, "sandbox": {"available": True}, "approvalVersion": 1}
 posts = []
 errors = []
@@ -39,6 +40,8 @@ with sync_playwright() as pw:
     page = browser.new_page(viewport={"width": 1280, "height": 830}, reduced_motion="reduce")
     page.set_default_timeout(5000)
     page.on("pageerror", lambda err: errors.append(str(err)))
+    # These flows test the technical view; the visitor's choice is kept in localStorage.
+    page.add_init_script("localStorage.setItem('isypocket:view-mode', 'technical')")
     page.route("**/api/**", api)
     page.route("https://fonts.*/*", lambda route: route.abort())
     chat, luxor, success = False, True, False
@@ -111,12 +114,19 @@ with sync_playwright() as pw:
     assert not errors, errors
 
     # Visitor language when no ?lang is given, and a demo is open without choosing.
-    for locale, heading in [("es-MX", "Empieza aquí"), ("en-GB", "Start here"), ("fr-FR", "Start here")]:
+    # A new visitor starts in simple mode, on the first template; ?modo=tecnico opens Luxor.
+    for locale, heading, picker in [("es-MX", "O pruébalo de otra forma", "¿Qué quieres crear?"),
+                                    ("en-GB", "Or try it another way", "What do you want to make?"),
+                                    ("fr-FR", "Or try it another way", "What do you want to make?")]:
         visitor = browser.new_page(locale=locale, viewport={"width": 1280, "height": 830})
         visitor.route("**/api/**", api)
         visitor.route("https://fonts.*/*", lambda route: route.abort())
         visitor.goto(BASE, wait_until="networkidle")
         expect(visitor.locator(".demo-routes h2")).to_have_text(heading)
+        expect(visitor.locator(".template-picker h2")).to_have_text(picker)
+        expect(visitor.locator("#plantilla-tareas")).to_be_visible()
+        visitor.goto(BASE + "?modo=tecnico", wait_until="networkidle")
+        expect(visitor.locator(".demo-routes h2")).to_have_text("Empieza aquí" if locale == "es-MX" else "Start here")
         expect(visitor.locator("#sandbox-luxor")).to_be_visible()
         visitor.close()
 

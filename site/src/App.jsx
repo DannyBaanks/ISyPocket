@@ -11,8 +11,10 @@ import {
   ShieldCheck,
   Sun,
   Terminal,
+  Wrench,
 } from "lucide-react";
 import LiveSandboxChat from "./components/LiveSandboxChat";
+import { loadStoredMode, readViewMode, saveMode, TECHNICAL_SECTIONS } from "./lib/viewMode";
 import {
   API_ENDPOINTS,
   CATALOG_ACTIONS,
@@ -70,6 +72,33 @@ export default function App() {
     const preferred = navigator.languages?.[0] ?? navigator.language ?? "en";
     return !/^es\b/i.test(preferred);
   });
+  const [mode, setMode] = useState(() => readViewMode({
+    search: window.location.search,
+    hash: window.location.hash,
+    stored: loadStoredMode(),
+  }));
+  const simple = mode === "simple";
+  const changeMode = (next) => {
+    setMode(next);
+    saveMode(next);
+    const url = new URL(window.location.href);
+    url.searchParams.delete("modo");
+    url.searchParams.delete("mode");
+    window.history.replaceState(null, "", url);
+  };
+
+  // A link to a technical section (for example #api) switches to technical mode.
+  useEffect(() => {
+    const onHash = () => {
+      const id = window.location.hash.slice(1);
+      if (!TECHNICAL_SECTIONS.includes(id)) return;
+      setMode("technical");
+      requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView());
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+
   const embedded = useMemo(() => {
     try { return window.self !== window.top; } catch { return true; }
   }, []);
@@ -172,8 +201,9 @@ export default function App() {
 
           <nav className="nav-links" aria-label={english ? "Main navigation" : "Navegación principal"}>
             <a href="#sandbox-vivo">{english ? "Try the demo" : "Probar la demo"}</a>
-            <a href="#flujo">{english ? "How it works" : "Flujo verificado"}</a>
-            {!english && <>
+            {simple ? <a href="#como-funciona">{english ? "How it works" : "Cómo funciona"}</a>
+              : <a href="#flujo">{english ? "How it works" : "Flujo verificado"}</a>}
+            {!english && !simple && <>
               <a href="#catalogo">Catálogo e iOS</a>
               <a href="#proveedores">Proveedores LLM</a>
               <a href="#hub">PocketMCP Hub</a>
@@ -182,6 +212,14 @@ export default function App() {
           </nav>
 
           <div className="topbar-actions">
+            <button type="button" className="theme-toggle mode-toggle" aria-pressed={!simple}
+              aria-label={english ? "Technical mode" : "Modo técnico"}
+              onClick={() => changeMode(simple ? "technical" : "simple")}
+              title={simple ? (english ? "Show terminal output, receipts and how it is built" : "Mostrar terminal, recibos y cómo está hecho")
+                : (english ? "Hide the technical detail" : "Ocultar lo técnico")}>
+              <Wrench size={15} aria-hidden="true" />
+              <span>{english ? "Technical mode" : "Modo técnico"}</span>
+            </button>
             <button type="button" className="theme-toggle" onClick={switchLanguage}
               lang={english ? "es" : "en"}>{english ? "Español" : "English"}</button>
             <button
@@ -207,8 +245,9 @@ export default function App() {
       )}
 
       <main id="inicio">
-        <LiveSandboxChat english={english} />
-        {!english && (
+        <LiveSandboxChat english={english} simple={simple} />
+        {simple && <SimpleFlow english={english} onTechnical={() => changeMode("technical")} />}
+        {!english && !simple && (
         <section className="hero-section">
           <div className="container">
             <div className="hero-grid">
@@ -335,7 +374,7 @@ export default function App() {
 
         )}
 
-        {english ? <EnglishFlow /> : <>
+        {simple ? null : english ? <EnglishFlow /> : <>
         <section id="flujo" className="doc-section">
           <div className="container">
             <div className="section-header">
@@ -755,6 +794,36 @@ export default function App() {
         </div>
       </footer>
     </div>
+  );
+}
+
+// Simple mode: how it works in everyday words, and one way into the technical detail.
+function SimpleFlow({ english, onTechnical }) {
+  const steps = english ? [
+    ["Ask", "Tell it what you want, or pick a template."],
+    ["Check and say yes", "It shows you exactly what it will do. Nothing happens until you give your OK, and that OK only counts once."],
+    ["Get the result", "You see what it made, and it keeps a receipt in case you want to check it later."],
+  ] : [
+    ["Pide", "Dile lo que quieres o elige una plantilla."],
+    ["Revisa y da permiso", "Te muestra exactamente lo que va a hacer. No pasa nada hasta que le das permiso, y ese permiso solo vale una vez."],
+    ["Recibe el resultado", "Ves lo que hizo y guarda un comprobante por si después quieres revisarlo."],
+  ];
+  return (
+    <section id="como-funciona" className="doc-section simple-flow">
+      <div className="container">
+        <h2>{english ? "How it works" : "Cómo funciona"}</h2>
+        <ol>
+          {steps.map(([title, detail]) => <li key={title}><strong>{title}</strong><p>{detail}</p></li>)}
+        </ol>
+        <p className="simple-flow-more">
+          {english ? "Curious about what’s inside, like the sandbox, the receipts and the API? "
+            : "¿Te interesa lo de adentro, como el espacio aislado, los recibos y la API? "}
+          <button type="button" className="copy-btn" onClick={onTechnical}>
+            <Wrench size={14} aria-hidden="true" />{english ? "Switch to technical mode" : "Ver el modo técnico"}
+          </button>
+        </p>
+      </div>
+    </section>
   );
 }
 

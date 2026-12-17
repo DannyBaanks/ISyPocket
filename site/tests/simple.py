@@ -1,0 +1,138 @@
+"""Simple mode and starter templates. Python Playwright against a local Vite server; all API traffic is simulated.
+Simple mode only hides detail: every write still waits for the visitor's one-time approval."""
+import hashlib
+import os
+import time
+from playwright.sync_api import expect, sync_playwright
+
+BASE = os.getenv("BASE_URL", "http://127.0.0.1:5198/")
+HTML = ("<!doctype html><html><head><meta charset=utf-8></head><body><h1>Tareas de hoy</h1>"
+        "<script>fetch('https://example.com').catch(()=>{})</script></body></html>")
+state = {"chat": False}
+posts = []
+errors = []
+
+
+def api(route):
+    req = route.request
+    if req.method == "GET" and req.url.endswith("/sandbox-status"):
+        if not state["chat"]:
+            return route.fulfill(status=503, json={"ok": False})
+        return route.fulfill(json={"ok": True, "enabled": True, "sandbox": {"available": True}, "approvalVersion": 1})
+    if req.method == "GET" and req.url.endswith("/sandbox-luxor"):
+        return route.fulfill(json={"available": True})
+    body = req.post_data_json
+    posts.append(body)
+    if req.url.endswith("/sandbox-luxor"):
+        return route.fulfill(json={"stdout": "639", "receipt": {
+            "code": "PKT-SIMPLE", "sha256": hashlib.sha256(b"{}").hexdigest(), "evidence": "{}"}})
+    if body.get("operation") == "decision":
+        return route.fulfill(json={"reply": "Listo, creé index.html.",
+                                   "files": [{"name": "index.html", "type": "file", "size": len(HTML)}],
+                                   "trace": [{"tool": "write", "path": "index.html", "ok": True}],
+                                   "receipt": {"code": "PKT-CHAT", "sha256": hashlib.sha256(HTML.encode()).hexdigest(),
+                                               "evidence": "{}"}})
+    if body.get("operation") == "file":
+        return route.fulfill(json={"path": "index.html", "content": HTML, "truncated": False})
+    return route.fulfill(json={"reply": "Voy a crear index.html.", "approval": {
+        "id": "a1", "expiresAt": int(time.time() * 1000) + 90_000,
+        "action": {"tool": "write", "path": "index.html", "content": HTML}}})
+
+
+def check_width(page):
+    assert page.locator(".demo-start").evaluate("(e) => e.scrollWidth <= e.clientWidth + 1")
+
+
+with sync_playwright() as pw:
+    browser = pw.chromium.launch(channel=os.getenv("CHROME_CHANNEL") or None, headless=True)
+    context = browser.new_context(viewport={"width": 1280, "height": 860}, locale="es-MX", reduced_motion="reduce")
+    page = context.new_page()
+    page.set_default_timeout(5000)
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    page.route("**/api/**", api)
+    page.route("https://fonts.*/*", lambda route: route.abort())
+
+    # A new visitor lands on the template picker, with the first template open.
+    page.goto(BASE, wait_until="networkidle")
+    picker = page.locator(".template-picker")
+    expect(picker.locator("li")).to_have_count(4)
+    expect(page.get_by_role("button", name="Modo técnico", exact=True)).to_have_attribute("aria-pressed", "false")
+    panel = page.locator("#plantilla-tareas")
+    expect(panel).to_be_visible()
+    expect(panel).to_contain_text("El agente en vivo está en pausa")
+    expect(panel.get_by_text("Pedirle al agente que la haga")).to_have_count(0)
+    frame = panel.locator(".app-preview iframe")
+    assert frame.get_attribute("sandbox") == "allow-scripts"
+    assert "Content-Security-Policy" in frame.get_attribute("srcdoc")
+    expect(panel.frame_locator("iframe").locator("button").first).to_be_visible()
+    # Technical words stay out of the start screen.
+    start = page.locator(".demo-start").inner_text()
+    for word in ["SHA-256", "bwrap", "Bubblewrap", "stdout"]:
+        assert word not in start, word
+    check_width(page)
+
+    # Every template has a working example.
+    for name, anchor in [("Una página para mi negocio", "negocio"), ("Dividir la cuenta", "cuenta"),
+                         ("Una invitación a mi fiesta", "invitacion")]:
+        picker.get_by_text(name).click()
+        shown = page.locator(f"#plantilla-{anchor}")
+        expect(shown).to_be_visible()
+        expect(shown.frame_locator("iframe").locator("body")).not_to_be_empty()
+
+    # Luxor in simple mode: approval first, the receipt sits behind "Ver el comprobante".
+    page.get_by_text("Probar un ejemplo en vivo").click()
+    luxor = page.locator("#sandbox-luxor")
+    expect(luxor).to_be_visible()
+    assert posts == []
+    luxor.get_by_text("Aprobar y ejecutar (1×)").click()
+    expect(luxor.get_by_text("Esto respondió la computadora", exact=False)).to_be_visible()
+    receipt = luxor.locator("details.tech-details").first
+    expect(receipt.locator("summary")).to_have_text("Ver el comprobante")
+    expect(luxor.get_by_text("PKT-SIMPLE")).to_be_hidden()
+    receipt.locator("summary").click()
+    expect(luxor.get_by_text("PKT-SIMPLE")).to_be_visible()
+    assert len(posts) == 1 and posts[0]["approve"]
+
+    # Live chat: a template sends its prompt; the write still waits for one approval.
+    state["chat"] = True
+    page.goto(BASE + "?lang=es#plantilla-tareas", wait_until="networkidle")
+    page.get_by_role("button", name="Pedirle al agente que la haga").click()
+    approval = page.locator(".sandbox-approval")
+    expect(approval).to_be_visible()
+    expect(approval).to_contain_text("¿Le das permiso? Solo vale para esta vez.")
+    expect(approval).to_contain_text("Tareas de hoy")
+    assert "Escribe solo index.html" in posts[-1]["message"], posts[-1]
+    expect(page.locator(".chat-bubble.user").last).not_to_contain_text("Escribe solo index.html")
+    assert not any(p.get("operation") == "decision" for p in posts)
+    approval.locator(".fire-btn").click()
+    preview = page.locator(".workspace-preview iframe")
+    expect(preview).to_be_visible()
+    assert preview.get_attribute("sandbox") == "allow-scripts"
+    assert "connect-src" not in preview.get_attribute("srcdoc") and "default-src 'none'" in preview.get_attribute("srcdoc")
+    expect(page.get_by_text("PKT-CHAT")).to_be_hidden()
+    page.get_by_text("Ver el comprobante").first.click()
+    expect(page.get_by_text("PKT-CHAT")).to_be_visible()
+
+    # The mode toggle sticks across visits; ?modo and technical links win.
+    page.get_by_role("button", name="Modo técnico", exact=True).click()
+    expect(page.locator(".demo-routes h2")).to_have_text("Empieza aquí")
+    page.reload(wait_until="networkidle")
+    expect(page.get_by_role("button", name="Modo técnico", exact=True)).to_have_attribute("aria-pressed", "true")
+    page.goto(BASE + "?modo=simple", wait_until="networkidle")
+    expect(page.locator(".template-picker")).to_be_visible()
+    expect(page.locator(".demo-routes h2")).to_have_text("O pruébalo de otra forma")
+    fresh = browser.new_page(locale="en-US", viewport={"width": 390, "height": 844})
+    fresh.route("**/api/**", api)
+    fresh.route("https://fonts.*/*", lambda route: route.abort())
+    fresh.goto(BASE + "#api", wait_until="networkidle")
+    expect(fresh.get_by_role("button", name="Technical mode", exact=True)).to_have_attribute("aria-pressed", "true")
+    fresh.goto(BASE + "?modo=simple&lang=en", wait_until="networkidle")
+    expect(fresh.locator(".template-picker h2")).to_have_text("What do you want to make?")
+    expect(fresh.locator("#plantilla-tareas")).to_contain_text("Before it creates the file, the agent asks for your OK.")
+    check_width(fresh)
+    fresh.close()
+
+    assert not errors, errors
+    browser.close()
+    print("Simple OK: template picker, 4 sandboxed examples, CSP, paused note, Luxor receipt behind details, "
+          "template prompt + one-time approval, mode toggle, ?modo and #api links")

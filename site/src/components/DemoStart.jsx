@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Check, Copy, MessageCircle, PlayCircle, Smartphone, Terminal } from "lucide-react";
+import { TEMPLATE_PATHS, templateFromPath } from "../data/starterTemplates";
 import LuxorPrimes from "./LuxorPrimes";
 import RecordedSandboxRun from "./RecordedSandboxRun";
+import { TemplatePanel, TemplatePicker } from "./StarterTemplates";
 
-const paths = ["sandbox-luxor", "sandbox-chat", "sandbox-recording", "imessage"];
+const demoPaths = ["sandbox-luxor", "sandbox-chat", "sandbox-recording", "imessage"];
+const paths = [...TEMPLATE_PATHS, ...demoPaths];
 
 function currentPath() {
   const hash = window.location.hash.slice(1);
@@ -49,7 +52,7 @@ function MessagesGuide({ english }) {
   );
 }
 
-export default function DemoStart({ english, chatReady, checking, children }) {
+export default function DemoStart({ english, simple = false, chatReady, checking, onAskAgent, children }) {
   const t = (es, en) => english ? en : es;
   const [active, setActive] = useState(currentPath);
   const [luxor, setLuxor] = useState("checking");
@@ -67,66 +70,93 @@ export default function DemoStart({ english, chatReady, checking, children }) {
     panel.current.scrollIntoView({ block: "start" });
   }, [active]);
 
-  // With no choice yet, show a demo right under the options without scrolling:
-  // the live Luxor run, or the recording when Luxor is unavailable.
-  const shown = active || (luxor === "offline" ? "sandbox-recording" : "sandbox-luxor");
+  // With no choice yet, show something right under the options without scrolling.
+  // Simple mode opens the first template; technical mode opens the live Luxor run,
+  // or the recording when Luxor is unavailable.
+  const fallback = simple ? TEMPLATE_PATHS[0] : luxor === "offline" ? "sandbox-recording" : "sandbox-luxor";
+  const shown = active || fallback;
+  const template = templateFromPath(shown);
   const chatState = checking ? "checking" : chatReady ? "live" : "paused";
 
   const live = t("En vivo", "Live");
   const wait = t("Comprobando", "Checking");
-  const routes = [
+  const luxorState = luxor === "ready" ? live : luxor === "checking" ? wait : t("Sin cupo o conexión", "Unavailable");
+  const chatLabel = chatState === "checking" ? wait : chatState === "live" ? live
+    : simple ? t("En pausa", "Paused") : t("Chat en pausa", "Chat paused");
+  const routes = simple ? [
+    [Terminal, t("Probar un ejemplo listo", "Try a ready-made example"),
+      t("Elige un ejemplo y deja que corra una vez en una computadora temporal.", "Pick an example and let it run once on a temporary computer."), luxorState],
+    [MessageCircle, t("Pedirle algo al agente", "Ask the agent for something"),
+      chatState === "paused"
+        ? t("El agente en vivo está en pausa. Mientras, prueba un ejemplo.", "The live agent is paused. Try an example meanwhile.")
+        : t("Escribe lo que quieres. Te pide permiso antes de cada paso.", "Write what you want. It asks before each step."), chatLabel],
+    [PlayCircle, t("Ver cómo funciona", "See how it works"),
+      t("Una prueba ya hecha, paso a paso, sin ejecutar nada.", "A finished run, step by step, without running anything."), t("Grabación", "Replay")],
+    [Smartphone, t("Usarlo desde iMessage", "Use it from iMessage"),
+      t("Para quien ya vinculó su número.", "For people who already linked their number."), t("Vinculación previa", "Linked only")],
+  ] : [
     [Terminal, t("Ejecutar Python en Luxor", "Run Python on Luxor"),
-      t("Elige uno de 4 ejemplos, revisa el código y aprueba una ejecución.", "Pick one of 4 examples, review the code and approve one run."),
-      luxor === "ready" ? live : luxor === "checking" ? wait : t("Sin cupo o conexión", "Unavailable")],
+      t("Elige uno de 4 ejemplos, revisa el código y aprueba una ejecución.", "Pick one of 4 examples, review the code and approve one run."), luxorState],
     [MessageCircle, t("Chatear con el agente", "Chat with the agent"),
       chatState === "paused"
         ? t("El chat en vivo está en pausa. Mientras tanto, prueba Luxor o la grabación.", "Live chat is paused for now. Try Luxor or the replay meanwhile.")
-        : t("Escribe tu propia solicitud en el chat de Bubblewrap.", "Write your own request in the Bubblewrap chat."),
-      chatState === "checking" ? wait : chatState === "live" ? live : t("Chat en pausa", "Chat paused")],
+        : t("Escribe tu propia solicitud en el chat de Bubblewrap.", "Write your own request in the Bubblewrap chat."), chatLabel],
     [PlayCircle, t("Ver una ejecución grabada", "Watch a recorded run"),
-      t("Recorre el plan, los permisos y el recibo sin ejecutar código.", "See the plan, approvals and receipt without running code."),
-      t("Grabación", "Replay")],
+      t("Recorre el plan, los permisos y el recibo sin ejecutar código.", "See the plan, approvals and receipt without running code."), t("Grabación", "Replay")],
     [Smartphone, t("Empezar por iMessage", "Start in iMessage"),
-      t("Envía START y aprueba una nota en la app para iPhone.", "Text START and approve a note in the iPhone app."),
-      t("Vinculación previa", "Linked only")],
+      t("Envía START y aprueba una nota en la app para iPhone.", "Text START and approve a note in the iPhone app."), t("Vinculación previa", "Linked only")],
   ];
+
+  const routeNav = (
+    <nav className={`demo-routes${simple ? " compact" : ""}`} aria-label={t("Elegir una prueba", "Choose a demo")}>
+      <h2>{simple ? t("O pruébalo de otra forma", "Or try it another way") : t("Empieza aquí", "Start here")}</h2>
+      {routes.map(([Icon, title, description, state], i) => (
+        <a key={demoPaths[i]} href={`#${demoPaths[i]}`} aria-current={shown === demoPaths[i] ? "location" : undefined}>
+          <Icon size={21} aria-hidden="true" />
+          <span className="demo-label"><strong>{title}</strong>
+            <span className="demo-state" data-live={state === live}
+              data-state={demoPaths[i] === "sandbox-chat" && chatState === "paused" ? "paused" : undefined}>{state}</span>
+            <span className="demo-description">{description}</span>
+          </span>
+          {!simple && <ArrowDown size={17} aria-hidden="true" />}
+        </a>
+      ))}
+    </nav>
+  );
+  const picker = <TemplatePicker english={english} current={template?.id} />;
+
   return (
-    <section id="sandbox-vivo" className="demo-start">
+    <section id="sandbox-vivo" className={`demo-start${simple ? " is-simple" : ""}`}>
       <div className="container">
         <div className="demo-intro">
           <div className="hero-copy">
             <h1 className="hero-title">{t("Tu agente personal, a un mensaje de distancia.", "Your personal agent, one text away.")}</h1>
-            <p className="hero-lead">{t("Pide una tarea, revisa el plan y aprueba una sola vez. El recibo te muestra qué se ejecutó.",
-              "Request a task, review the plan and approve once. Your receipt shows what ran.")}</p>
+            <p className="hero-lead">{simple
+              ? t("Dile qué quieres, revisa lo que va a hacer y dale permiso una vez. Así de simple.",
+                "Tell it what you want, check what it will do and give your OK once. That’s it.")
+              : t("Pide una tarea, revisa el plan y aprueba una sola vez. El recibo te muestra qué se ejecutó.",
+                "Request a task, review the plan and approve once. Your receipt shows what ran.")}</p>
             <p className="demo-hint">{t("Puedes probar la web sin instalar la app.", "Try it in your browser. No app required.")}</p>
+            {simple && routeNav}
           </div>
-          <nav className="demo-routes" aria-label={t("Elegir una prueba", "Choose a demo")}>
-            <h2>{t("Empieza aquí", "Start here")}</h2>
-            {routes.map(([Icon, title, description, state], i) => (
-              <a key={paths[i]} href={`#${paths[i]}`} aria-current={shown === paths[i] ? "location" : undefined}>
-                <Icon size={21} aria-hidden="true" />
-                <span className="demo-label"><strong>{title}</strong>
-                  <span className="demo-state" data-live={state === live}
-                    data-state={paths[i] === "sandbox-chat" && chatState === "paused" ? "paused" : undefined}>{state}</span>
-                  <span className="demo-description">{description}</span>
-                </span>
-                <ArrowDown size={17} aria-hidden="true" />
-              </a>
-            ))}
-          </nav>
+          <div className="demo-choices">
+            {simple ? picker : <>{routeNav}{picker}</>}
+          </div>
         </div>
         <div ref={panel} className="demo-panel" tabIndex={-1}>
           <div className="demo-tools">
             {active && <a href="#sandbox-vivo"><ArrowUp size={15} />{t("Volver a las opciones", "Back to options")}</a>}
-            {shown !== "sandbox-luxor" && luxor === "ready" &&
-              <a href="#sandbox-luxor"><Terminal size={16} />{t("Probar Luxor en vivo", "Try Luxor live")}</a>}
-            {shown !== "sandbox-recording" && <a href="#sandbox-recording"><PlayCircle size={16} />{t("Ver grabación", "Watch replay")}</a>}
+            {!template && shown !== "sandbox-luxor" && luxor === "ready" &&
+              <a href="#sandbox-luxor"><Terminal size={16} />{simple ? t("Probar un ejemplo en vivo", "Try a live example") : t("Probar Luxor en vivo", "Try Luxor live")}</a>}
+            {!template && shown !== "sandbox-recording" && <a href="#sandbox-recording"><PlayCircle size={16} />{simple ? t("Ver cómo funciona", "See how it works") : t("Ver grabación", "Watch replay")}</a>}
           </div>
+          {template && <TemplatePanel english={english} template={template} chatState={chatState}
+            luxorReady={luxor === "ready"} onAskAgent={onAskAgent} />}
           <div hidden={shown !== "sandbox-luxor"}>
-            <LuxorPrimes english={english} availability={luxor} onAvailability={setLuxor} />
+            <LuxorPrimes english={english} simple={simple} availability={luxor} onAvailability={setLuxor} />
           </div>
           <div hidden={shown !== "sandbox-chat"} id="sandbox-chat">{children}</div>
-          <div hidden={shown !== "sandbox-recording"}><RecordedSandboxRun english={english} /></div>
+          <div hidden={shown !== "sandbox-recording"}><RecordedSandboxRun english={english} simple={simple} /></div>
           <div hidden={shown !== "imessage"} id="imessage"><MessagesGuide english={english} /></div>
         </div>
       </div>
