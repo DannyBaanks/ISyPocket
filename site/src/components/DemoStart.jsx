@@ -150,7 +150,7 @@ export default function DemoStart({ english, simple = false, chatReady, checking
               <a href="#sandbox-luxor"><Terminal size={16} />{simple ? t("Probar un ejemplo en vivo", "Try a live example") : t("Probar Luxor en vivo", "Try Luxor live")}</a>}
             {!template && shown !== "sandbox-recording" && <a href="#sandbox-recording"><PlayCircle size={16} />{simple ? t("Ver cómo funciona", "See how it works") : t("Ver grabación", "Watch replay")}</a>}
           </div>
-          {template && <TemplatePanel english={english} template={template} chatState={chatState}
+          {template && <TemplatePanel key={`${template.id}-${english}`} english={english} simple={simple} template={template} chatState={chatState}
             luxorReady={luxor === "ready"} onAskAgent={onAskAgent} />}
           <div hidden={shown !== "sandbox-luxor"}>
             <LuxorPrimes english={english} simple={simple} availability={luxor} onAvailability={setLuxor} />

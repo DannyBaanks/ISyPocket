@@ -2,6 +2,8 @@
 Simple mode only hides detail: every write still waits for the visitor's one-time approval."""
 import hashlib
 import os
+import pathlib
+import re
 import time
 from playwright.sync_api import expect, sync_playwright
 
@@ -71,6 +73,45 @@ with sync_playwright() as pw:
         assert word not in start, word
     check_width(page)
 
+    # Paused chat: a saved replay walks through the same approval step, all in the browser.
+    panel.get_by_role("button", name="Ver al agente hacerla").click()
+    expect(panel.locator(".app-placeholder")).to_contain_text("Aquí aparece tu app cuando le des permiso.")
+    expect(panel.locator(".app-preview")).to_have_count(0)
+    expect(panel.locator(".replay-approval")).to_contain_text("¿Le das permiso? Solo vale para esta vez.")
+    expect(panel.locator(".app-changes")).to_have_count(0)
+    panel.locator(".replay-approval").get_by_role("button", name="Aprobar (1×)").click()
+    expect(panel.get_by_text("Listo, creé index.html.", exact=False)).to_be_visible()
+    expect(panel.frame_locator("iframe").locator("h1")).to_have_text("Mis tareas")
+
+    # Change chips: each change shows what it adds and waits for one approval.
+    frame = panel.locator(".app-preview iframe")
+    panel.get_by_role("button", name="Hazla azul").click()
+    change = panel.locator(".app-change-approval")
+    expect(change).to_contain_text("Cambiar el color principal a azul.")
+    assert "#2563eb" not in frame.get_attribute("srcdoc")
+    change.get_by_role("button", name="Aprobar (1×)").click()
+    expect(frame).to_have_attribute("srcdoc", re.compile("--accent:#2563eb"))
+    expect(panel.get_by_role("button", name="Hazla azul")).to_be_disabled()
+    color = panel.frame_locator("iframe").locator("form button").evaluate("(b) => getComputedStyle(b).backgroundColor")
+    assert color == "rgb(37, 99, 235)", color
+    panel.get_by_role("button", name="Modo oscuro").click()
+    panel.locator(".app-change-approval").get_by_role("button", name="Aprobar (1×)").click()
+    panel.get_by_role("button", name="Letra más grande").click()
+    panel.locator(".app-change-approval").get_by_role("button", name="Rechazar").click()
+    expect(panel.locator(".app-change-approval")).to_have_count(0)
+    assert "--size:19px" not in frame.get_attribute("srcdoc") and "--bg:#121614" in frame.get_attribute("srcdoc")
+
+    # Download: the file keeps the no-network policy and the approved changes.
+    with page.expect_download() as info:
+        panel.get_by_role("button", name="Descargar mi app").click()
+    download = info.value
+    assert download.suggested_filename == "una-lista-de-tareas.html", download.suggested_filename
+    saved = pathlib.Path(download.path()).read_text()
+    assert "Content-Security-Policy" in saved and "--accent:#2563eb" in saved and "--bg:#121614" in saved
+    panel.get_by_role("button", name="Quitar cambios").click()
+    expect(frame).not_to_have_attribute("srcdoc", re.compile("data-change"))
+    assert posts == [], posts
+
     # Every template has a working example.
     for name, anchor in [("Una página para mi negocio", "negocio"), ("Dividir la cuenta", "cuenta"),
                          ("Una invitación a mi fiesta", "invitacion")]:
@@ -78,6 +119,14 @@ with sync_playwright() as pw:
         shown = page.locator(f"#plantilla-{anchor}")
         expect(shown).to_be_visible()
         expect(shown.frame_locator("iframe").locator("body")).not_to_be_empty()
+
+    # Saying no in the replay creates nothing, and you can start over.
+    shown.get_by_role("button", name="Ver al agente hacerla").click()
+    shown.locator(".replay-approval").get_by_role("button", name="Rechazar").click()
+    expect(shown.locator(".app-placeholder")).to_contain_text("No se creó nada")
+    shown.get_by_role("button", name="Empezar otra vez").click()
+    expect(shown.frame_locator("iframe").locator("body")).not_to_be_empty()
+    assert posts == [], posts
 
     # Luxor in simple mode: approval first, the receipt sits behind "Ver el comprobante".
     page.get_by_text("Probar un ejemplo en vivo").click()
@@ -112,6 +161,15 @@ with sync_playwright() as pw:
     expect(page.get_by_text("PKT-CHAT")).to_be_hidden()
     page.get_by_text("Ver el comprobante").first.click()
     expect(page.get_by_text("PKT-CHAT")).to_be_visible()
+    expect(page.locator(".workspace-preview").get_by_role("button", name="Descargar mi app")).to_be_visible()
+
+    # Live change chip: becomes a request to the agent, which still asks before writing.
+    decisions = sum(1 for p in posts if p.get("operation") == "decision")
+    page.locator(".workspace-preview").get_by_role("button", name="Hazla azul").click()
+    expect(page.locator(".sandbox-approval")).to_be_visible()
+    assert posts[-1]["message"].startswith("Cambia index.html:") and "#2563eb" in posts[-1]["message"], posts[-1]
+    expect(page.locator(".chat-bubble.user").last).to_have_text("Hazla azul")
+    assert sum(1 for p in posts if p.get("operation") == "decision") == decisions
 
     # The mode toggle sticks across visits; ?modo and technical links win.
     page.get_by_role("button", name="Modo técnico", exact=True).click()
@@ -134,5 +192,6 @@ with sync_playwright() as pw:
 
     assert not errors, errors
     browser.close()
-    print("Simple OK: template picker, 4 sandboxed examples, CSP, paused note, Luxor receipt behind details, "
+    print("Simple OK: template picker, 4 sandboxed examples, CSP, paused replay with approve/reject, change chips, "
+          "download with CSP, live change chip, Luxor receipt behind details, "
           "template prompt + one-time approval, mode toggle, ?modo and #api links")

@@ -14,7 +14,7 @@ import {
   Terminal,
 } from "lucide-react";
 
-import { STARTER_TEMPLATES, templatePrompt } from "../data/starterTemplates";
+import { APP_CHANGES, STARTER_TEMPLATES, changePrompt, templatePrompt } from "../data/starterTemplates";
 import { isHtmlFile } from "../lib/viewMode";
 import AppPreview from "./AppPreview";
 import DemoStart from "./DemoStart";
@@ -329,11 +329,11 @@ export default function LiveSandboxChat({ english = false, simple = false }) {
   return (
     <DemoStart english={english} simple={simple} checking={checking} chatReady={isOnline && !budget?.exhausted} onAskAgent={askAgent}>
         <div className="section-header">
-          <h2>{simple ? t("Pídele algo al agente", "Ask the agent for something")
+          <h2>{simple ? t("Agente de apps de una página", "One-page app agent")
             : t("Prueba el agente en Bubblewrap", "Try the agent in Bubblewrap")}</h2>
           <p>
-            {simple ? t("Escribe lo que quieres o elige una plantilla. Antes de crear o abrir algo, el agente te pide permiso, y solo vale para esa vez.",
-              "Write what you want or pick a template. Before it creates or runs anything, the agent asks for your OK, and that OK only counts once.")
+            {simple ? t("Hace una sola cosa y la hace bien: apps de una página para tu celular, en HTML, CSS y JavaScript, todas con el mismo estilo. Antes de crear algo te pide permiso, y solo vale para esa vez.",
+              "It does one thing and does it well: one-page apps for your phone, in HTML, CSS and JavaScript, all in the same style. Before it creates anything it asks for your OK, and that OK only counts once.")
               : t("Pide al agente que cree y ejecute un script. Revisa cada escritura o ejecución en /workspace antes de aprobarla.",
               "Ask the agent to create and run a script. Review each write or run in /workspace before approving it.")}
           </p>
@@ -609,7 +609,21 @@ export default function LiveSandboxChat({ english = false, simple = false }) {
                     <strong>{file.path}</strong>
                     {isHtmlFile(file.path) && !file.truncated && <AppPreview html={file.content}
                       title={t(`Vista de ${file.path}`, `Preview of ${file.path}`)}
-                      caption={t("Así se ve tu página. Corre aislada y sin internet.", "This is your page. It runs isolated, with no internet.")} />}
+                      caption={t("Así se ve tu página. Corre aislada y sin internet.", "This is your page. It runs isolated, with no internet.")}
+                      downloadName={file.path.split("/").at(-1)} downloadLabel={t("Descargar mi app", "Download my app")} />}
+                    {simple && isHtmlFile(file.path) && !file.truncated && file.path.split("/").at(-1) === "index.html" && (
+                      <div className="app-changes">
+                        <h3>{t("Pídele un cambio a la app", "Ask for a change to the app")}</h3>
+                        <div className="app-change-chips">
+                          {APP_CHANGES.map((c) => (
+                            <button key={c.id} type="button" className="quick-prompt-btn" disabled={blocked}
+                              onClick={() => { setFile(null); void sendMessage(changePrompt(c, lang), c.label[lang]); }}>{c.label[lang]}</button>
+                          ))}
+                        </div>
+                        <p className="template-note small">{t("El agente te mostrará el cambio y te pedirá permiso antes de escribirlo.",
+                          "The agent will show you the change and ask for your OK before writing it.")}</p>
+                      </div>
+                    )}
                     <TechDetails simple={simple && isHtmlFile(file.path)} english={english} label={t("Ver el código", "See the code")}>
                       <pre className="trace-output notranslate" translate="no"><code>{file.content || t("(Archivo vacío)", "(Empty file)")}</code></pre>
                     </TechDetails>
