@@ -62,14 +62,16 @@ export default function DemoStart({ english, chatReady, checking, children }) {
   }, []);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || (active === "sandbox-chat" && !checking && !chatReady)) return;
     panel.current.focus({ preventScroll: true });
     panel.current.scrollIntoView({ block: "start" });
-  }, [active]);
+  }, [active, checking, chatReady]);
 
-  // With no choice yet, show a demo right under the options without scrolling:
-  // the live Luxor run, or the recording when Luxor is unavailable.
-  const shown = active || (luxor === "offline" ? "sandbox-recording" : "sandbox-luxor");
+  // With no choice yet (or when the user picked chat but it is paused), show Luxor
+  // under the options, or the recording if Luxor is also unavailable.
+  const chatKnownPaused = !checking && !chatReady;
+  const effectiveActive = (active === "sandbox-chat" && chatKnownPaused) ? "" : active;
+  const shown = effectiveActive || (luxor === "offline" ? "sandbox-recording" : "sandbox-luxor");
   const chatState = checking ? "checking" : chatReady ? "live" : "paused";
 
   const live = t("En vivo", "Live");
@@ -117,7 +119,7 @@ export default function DemoStart({ english, chatReady, checking, children }) {
         </div>
         <div ref={panel} className="demo-panel" tabIndex={-1}>
           <div className="demo-tools">
-            {active && <a href="#sandbox-vivo"><ArrowUp size={15} />{t("Volver a las opciones", "Back to options")}</a>}
+            {effectiveActive && <a href="#sandbox-vivo"><ArrowUp size={15} />{t("Volver a las opciones", "Back to options")}</a>}
             {shown !== "sandbox-luxor" && luxor === "ready" &&
               <a href="#sandbox-luxor"><Terminal size={16} />{t("Probar Luxor en vivo", "Try Luxor live")}</a>}
             {shown !== "sandbox-recording" && <a href="#sandbox-recording"><PlayCircle size={16} />{t("Ver grabación", "Watch replay")}</a>}
